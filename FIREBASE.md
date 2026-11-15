@@ -126,6 +126,9 @@ Vérifie-les avec le **Rules Playground** (bouton dans l'éditeur de règles, «
 | écriture | `/config/liam/sport` | UID famille | `"{\"reps\":4}"` | ✅ autorisé |
 | écriture | `/config/liam/sport` | UID de Liam | `"{\"reps\":1}"` | ❌ refusé |
 | écriture | `/config/liam/autre` | UID famille | `"x"` | ❌ refusé |
+| écriture | `/config/ponctuel/abc1` | UID famille | `"1|Ranger le garage"` | ✅ autorisé |
+| écriture | `/config/ponctuel/abc1` | UID de Liam | `"1|Ranger le garage"` | ❌ refusé |
+| écriture | `/config/ponctuel/abc1` | UID famille | `"Ranger le garage"` (sans `1|`) | ❌ refusé |
 | lecture | `/config` | UID de Liam | | ✅ autorisé |
 | écriture | `/bilan/argent/liam` | UID famille | `"8|semaine"` | ✅ autorisé |
 | écriture | `/bilan/argent/liam` | UID famille | `"huit euros"` | ❌ refusé |
@@ -226,12 +229,13 @@ Une liste partagée, par rayon, pour les parents ; les enfants peuvent y **ajout
 Pour donner une tâche en plus à un ou plusieurs enfants, un jour précis (« ranger le garage samedi »), sans toucher aux tâches de tous les jours.
 
 - **Où** : `ponctuel.html` (tuile « ⭐ Tâche ponctuelle » sur la page tablette, ou lien en bas de la page d'accueil), compte `famille` seulement.
-- **Comment** : 1) tu écris la tâche, ou tu la prends dans la liste des tâches de la maison (« 📋 Choisir dans la liste ») ; 2) tu choisis un ou plusieurs jours (Aujourd'hui, Demain, Samedi, Dimanche, ou n'importe quel jour du calendrier, jusqu'à six mois) ; 3) tu choisis Jérémy, Liam, Nina ou « Les 3 » ; 4) tu coches « Doit être faite avant l'écran » ou non (facultative) ; 5) « Ajouter la tâche ».
+- **Comment** : 1) tu écris la tâche, ou tu la reprends d'un appui parmi celles déjà données (« Déjà données », sous le champ), ou dans la liste des tâches de la maison (« 📋 Choisir dans la liste ») ; 2) tu choisis un ou plusieurs jours (Aujourd'hui, Demain, Samedi, Dimanche, ou n'importe quel jour du calendrier, jusqu'à six mois) ; 3) tu choisis Jérémy, Liam, Nina ou « Les 3 » ; 4) tu coches « Doit être faite avant l'écran » ou non (facultative) ; 5) « Ajouter la tâche ».
 - **Chez l'enfant et sur la tablette** : le jour dit, un bloc « ⭐ En plus aujourd'hui » apparaît en tête de la journée de chaque enfant concerné (juste après « 🏡 Pour la maison » quand une machine est en cours). Il se coche comme le reste. Si elle est « avant l'écran », elle bloque le feu rouge tant qu'elle n'est pas faite, comme une tâche normale (même le mercredi et le week-end).
 - **Retirer** : « À venir » en bas de la page liste ce qui est prévu ; ✕ (deux appuis) retire la tâche pour tous les enfants et le jour concernés.
 - **Données** : `/extra/<jour>/<enfant>_<id>` = `"1|libellé"` (1 = avant l'écran, 0 = facultative) ; la coche de l'enfant est une coche ordinaire (`/done/<jour>/<enfant>/ponctuel_<id>`). Seuls les parents écrivent dans `/extra` ; tous les comptes connectés peuvent le lire. Les jours passés depuis plus de 15 jours sont effacés par la page des parents quand elle s'ouvre.
 - Le libellé fait 80 caractères au plus (la page refuse un libellé plus long au lieu de le couper) et ne peut pas contenir `<`, `>` ni `|` (remplacés par une espace) ; `&` est permis et affiché tel quel sur les pages des enfants.
-- On n'ajoute pas une tâche qu'un enfant a déjà ce jour-là (dans sa journée habituelle ou parmi les tâches ponctuelles déjà données) : la page le dit et saute cet enfant, sinon elle le bloquerait deux fois.
+- **Tâches gardées** : chaque tâche donnée est gardée, comme un article des courses, la dernière donnée en tête : elle revient dans « Déjà données » (avec le choix « avant l'écran » de la dernière fois), même après les 15 jours. « 🗂️ Tâches gardées » permet de les renommer ou de les supprimer (deux appuis) ; ça ne touche pas aux tâches déjà données. À la première ouverture de cette version, les tâches données ces 15 derniers jours rejoignent la liste. Données : `/config/ponctuel/<id>` = `"1|libellé"`, écrit par les parents, lisible par tous les comptes connectés.
+- **Redonner une tâche** déjà donnée ce jour-là (ex. sécher la vaisselle une deuxième fois), ou déjà dans la journée habituelle de l'enfant : la page le dit (« Déjà donnée : Liam dim 15/11… ») et le bouton devient « Redonner quand même » ; un second appui (dans les 10 s) la donne une fois de plus. C'est une nouvelle tâche, avec sa propre coche : l'enfant la voit à part, « 2e fois aujourd'hui · demandée à 18:40 », même s'il a déjà fait la première (« En plus de celle de ma journée » si elle était dans sa journée). Elle bloque l'écran comme les autres si elle est « avant l'écran ».
 - Le calendrier choisit « Aujourd'hui » par défaut ; le premier jour que tu touches remplace ce choix par défaut.
 - Retirer une tâche que l'enfant a déjà cochée laisse sa coche dans la base (sans effet visible, comme les autres coches).
 - Si la règle `/extra` n'est pas publiée, la page reste sur « Chargement… » puis affiche « Impossible de charger les tâches » et refuse d'ajouter (« règle /extra pas publiée ») ; si la règle manque après coup, une tâche ajoutée disparaît au bout de quelques secondes avec un message : publie les règles (étape 6).

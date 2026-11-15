@@ -393,11 +393,23 @@
     try{ if(val) localStorage.setItem(storageKey(child,task,today),val); else localStorage.removeItem(storageKey(child,task,today)); }catch(e){}
   }
 
+  // Heure à laquelle une tâche ponctuelle a été donnée : son identifiant commence par l'heure de création (en base 36)
+  function givenAt(id){
+    var t=parseInt(String(id).slice(0,8),36);
+    if(!(t>1500000000000 && t<4000000000000)) return "";
+    var d=new Date(t);
+    return pad2(d.getHours())+":"+pad2(d.getMinutes());
+  }
+  function sameText(s){ return String(s).toLowerCase().replace(/\s+/g," ").replace(/^ | $/g,""); }
+
   // Tâches ponctuelles du jour pour cet enfant : /extra/<jour>/<enfant>_<id> = "1|libellé" (1 = avant l'écran, 0 = facultative).
   // La coche est une coche ordinaire (/done/<jour>/<enfant>/ponctuel_<id>) : mêmes règles, même affichage.
-  function extraTasks(child, today){
+  // La même tâche redonnée le même jour (ou en plus de celle de sa journée, « regular ») est une autre tâche, avec sa coche :
+  // elle se voit à part (« 2e fois aujourd'hui · demandée à 18:40 »), même si la première est faite.
+  function extraTasks(child, today, regular){
     if(!window.Sync || !synced(child)) return [];
-    var g=window.Sync.getGroup("extra", ymd(today)), keys=[], out=[], k, i, m, v, p, optional;
+    var g=window.Sync.getGroup("extra", ymd(today)), keys=[], out=[], k, i, m, v, p, optional, count={}, inDay={}, nl;
+    (regular||[]).forEach(function(t){ inDay[sameText(t.raw||t.label)]=1; });
     for(k in g){ if(Object.prototype.hasOwnProperty.call(g,k)) keys.push(k); }
     keys.sort();   // l'identifiant commence par l'heure de création : ordre de création
     for(i=0;i<keys.length;i++){
@@ -407,8 +419,16 @@
       optional=(p===1 && v.charAt(0)==="0");
       var label=p===1?v.slice(2):v;
       if(!label) continue;
-      out.push({block:"ponctuel", emoji:"⭐", label:esc(label), scope:"daily", optional:optional, gate:!optional, id:"ponctuel_"+m[2], extra:true});
+      nl=sameText(label);
+      count[nl]=(count[nl]||0)+1;
+      out.push({block:"ponctuel", emoji:"⭐", label:esc(label), scope:"daily", optional:optional, gate:!optional, id:"ponctuel_"+m[2], extra:true,
+                rank:count[nl], same:nl, at:givenAt(m[2])});
     }
+    out.forEach(function(t){
+      var several=count[t.same]>1;
+      if(!several && !inDay[t.same]) return;
+      t.note=(several?(t.rank===1?"1re fois aujourd'hui":t.rank+"e fois aujourd'hui"):"En plus de celle de ma journée")+(t.at?" · demandée à "+t.at:"");
+    });
     return out;
   }
 
@@ -423,7 +443,7 @@
     var before=[];
     if(houseLive(child)) before=window.House.tasks(child, isRestDay(today));
     // ordre des blocs : la maison, puis les tâches ponctuelles, puis la journée habituelle
-    return before.concat(extraTasks(child,today)).concat(list);
+    return before.concat(extraTasks(child,today,list)).concat(list);
   }
 
   // La page déclare les enfants qu'elle affiche : reçoit les coches des autres appareils en direct.
@@ -656,7 +676,7 @@
     linkTo:linkTo, dateParams:dateParams, qs:qs, storageKey:storageKey,
     // réglages des parents (reglages.js, sport.js, bilan.js)
     kidCfg:kidCfg, defaultOwn:defaultOwn, taskKey:taskKey, confSig:confSig, screenBan:screenBan, banKey:banKey,
-    esc:esc, extraTasks:extraTasks, periodKey:periodKey, weekendKey:weekendKey,
+    esc:esc, extraTasks:extraTasks, givenAt:givenAt, periodKey:periodKey, weekendKey:weekendKey,
     SPORT_NUM:SPORT_NUM, EXOS:EXOS, OWN_BLOCKS:OWN_BLOCKS, NO_BAN:NO_BAN
   };
 })();

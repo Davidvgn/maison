@@ -1,9 +1,13 @@
 /* ================================================================
    Page des parents : donner une tâche ponctuelle (ponctuel.html).
-   On choisit une tâche (dans la liste des tâches de la maison, ou une nouvelle),
-   un ou plusieurs jours (calendrier), un ou plusieurs enfants.
+   On choisit une tâche (parmi celles déjà données, dans la liste des tâches de la maison,
+   ou une nouvelle), un ou plusieurs jours (calendrier), un ou plusieurs enfants.
    Données : /extra/<jour>/<enfant>_<id> = "1|libellé" (voir sync.js, chores-core.js).
+   Chaque tâche donnée est gardée, comme un article des courses, pour la redonner vite :
+   /config/ponctuel/<id> = "1|libellé" (1 = avant l'écran la dernière fois), la plus récente d'abord.
    La tâche apparaît le jour dit dans « En plus aujourd'hui » chez l'enfant et sur la tablette.
+   Une tâche déjà donnée ce jour-là (ou déjà dans sa journée) peut être redonnée, après
+   confirmation : l'enfant la voit à part (« 2e fois aujourd'hui »), même s'il a fait la première.
    JavaScript ancien (ES5).
    ================================================================ */
 (function(){
@@ -64,9 +68,10 @@
 
   // ---- État de l'écran ----
   var today = new Date(), todayStr = C.ymd(today), startedAt = Date.now();
-  var ui = {dates: {}, kids: {}, month: new Date(today.getFullYear(), today.getMonth(), 1), showLib: false, confirm: null, dayTouched: false};
+  var ui = {dates: {}, kids: {}, month: new Date(today.getFullYear(), today.getMonth(), 1), showLib: false, confirm: null, dayTouched: false,
+            again: null, againAt: 0, renaming: null, renameText: ""};
   ui.dates[todayStr] = 1;
-  var flashText = "", flashTimer = null, confirmTimer = null, armedAt = 0, addAt = 0, pruned = false;
+  var flashText = "", flashTimer = null, confirmTimer = null, armedAt = 0, addAt = 0, pruned = false, seeded = false, againTimer = null;
 
   function flash(text){
     flashText = text;
@@ -108,11 +113,12 @@
       KIDS.forEach(function(k){
         if(!K[k]) return;
         C.buildTasks(K[k], d, tm).forEach(function(t){
+          var label = t.raw || t.label;   // libellé tel qu'écrit (ceux des réglages sont échappés pour l'affichage)
           if(t.block === "maison" || t.block === "ponctuel") return;
-          if(/manager|retour de|Vérifier la fenêtre de/i.test(t.label)) return;   // tâches propres au duo Jérémy / Liam
-          if(seen[t.label]) return;
-          seen[t.label] = 1;
-          all.push({label: t.label, block: t.block});
+          if(/manager|retour de|Vérifier la fenêtre de/i.test(label)) return;   // tâches propres au duo Jérémy / Liam
+          if(seen[label]) return;
+          seen[label] = 1;
+          all.push({label: label, block: t.block});
         });
       });
     }
@@ -143,6 +149,49 @@
     }
     return res;
   }
+  // ---- Les tâches ponctuelles gardées (comme le catalogue des courses) ----
+  function saved(){   // [{id, label, must}], la plus récente d'abord
+    var g = S.getGroup("config", "ponctuel"), out = [], k, v, p;
+    for(k in g){
+      if(!has(g, k)) continue;
+      v = String(g[k]); p = v.indexOf("|");
+      if(p === 1 && v.length > 2) out.push({id: k, label: v.slice(2), must: v.charAt(0) !== "0"});
+    }
+    out.sort(function(a, b){ return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0); });
+    return out;
+  }
+  function findSaved(label){
+    var n = H.norm(label), all = saved(), i;
+    for(i = 0; i < all.length; i++){ if(H.norm(all[i].label) === n) return all[i]; }
+    return null;
+  }
+  // Une tâche donnée passe (ou repasse) en tête de la liste gardée, avec le choix « avant l'écran » de cette fois-ci
+  function remember(label, must){
+    if(!S.known("config")) return;
+    var old = findSaved(label);
+    if(old) S.setConfig("ponctuel", old.id, null);
+    S.setConfig("ponctuel", newId(), (must ? "1" : "0") + "|" + label);
+  }
+  // Première ouverture après la mise à jour : les tâches données ces 15 derniers jours rejoignent la liste gardée
+  function seed(){
+    if(seeded || !S.known("config") || !S.known("extra")) return;
+    seeded = true;
+    var res = entries(), days = [], d, i, ids, j, e, have = {}, all = saved();
+    for(i = 0; i < all.length; i++) have[H.norm(all[i].label)] = 1;
+    for(d in res){ if(has(res, d)) days.push(d); }
+    days.sort();   // du plus ancien au plus récent : la plus récente finit en tête
+    for(i = 0; i < days.length; i++){
+      ids = keys(res[days[i]]).sort();
+      for(j = 0; j < ids.length; j++){
+        e = res[days[i]][ids[j]];
+        if(have[H.norm(e.label)]) continue;
+        have[H.norm(e.label)] = 1;
+        S.setConfig("ponctuel", ids[j], (e.must ? "1" : "0") + "|" + e.label);
+      }
+    }
+  }
+  function keys(o){ var out = [], k; for(k in o){ if(has(o, k)) out.push(k); } return out; }
+
   function pastLabels(){   // les plus récentes d'abord (jour le plus récent, puis dernier créé)
     var res = entries(), seen = {}, out = [], days = [], d, i, ids, id, j;
     for(d in res){ if(has(res, d)) days.push(d); }
@@ -165,7 +214,10 @@
   }
   function pick(label){
     $("label").value = label;
+    var s = findSaved(label);
+    if(s) $("must").checked = s.must;   // comme la dernière fois qu'elle a été donnée
     ui.showLib = false;
+    resetAgain();
     renderSugg(); renderLib();
   }
 
@@ -173,17 +225,19 @@
   function renderSugg(){
     var box = $("sugg"), v = H.norm($("label").value).replace(/^\s+|\s+$/g, ""), list = [], seen = {};
     box.innerHTML = "";
-    function add(label){ if(!seen[label]){ seen[label] = 1; list.push(label); } }
+    function add(label){ var n = H.norm(label); if(!seen[n]){ seen[n] = 1; list.push(label); } }
     if(v){
+      saved().forEach(function(s){ if(H.norm(s.label).indexOf(v) !== -1) add(s.label); });
       pastLabels().forEach(function(l){ if(H.norm(l).indexOf(v) !== -1) add(l); });
       library().forEach(function(g){ g.items.forEach(function(x){ if(H.norm(x.label).indexOf(v) !== -1) add(x.label); }); });
     } else {
-      pastLabels().slice(0, 6).forEach(add);
+      saved().slice(0, 8).forEach(function(s){ add(s.label); });
+      if(list.length < 8) pastLabels().forEach(function(l){ if(list.length < 8) add(l); });
     }
     if(!list.length) return;
-    box.appendChild(el("div", "sec", v ? "Ça ressemble à" : "Déjà données récemment"));
+    box.appendChild(el("div", "sec", v ? "Ça ressemble à" : "Déjà données"));
     var wrap = el("div", "chips");
-    list.slice(0, 8).forEach(function(l){ wrap.appendChild(btn(l, "chip", function(){ pick(l); })); });
+    list.slice(0, v ? 8 : 8).forEach(function(l){ wrap.appendChild(btn(l, "chip", function(){ pick(l); })); });
     box.appendChild(wrap);
   }
   function renderLib(){
@@ -191,7 +245,15 @@
     box.innerHTML = "";
     $("libBtn").textContent = ui.showLib ? "Fermer la liste" : "📋 Choisir dans la liste des tâches";
     if(!ui.showLib) return;
-    var scroll = el("div", "libbox");
+    var scroll = el("div", "libbox"), mine = saved();
+    if(mine.length){
+      scroll.appendChild(el("div", "sec", "⭐ Déjà données (" + mine.length + ")"));
+      mine.forEach(function(s){
+        var r = el("div", "libitem", s.label);
+        r.onclick = function(){ pick(s.label); };
+        scroll.appendChild(r);
+      });
+    }
     library().forEach(function(g){
       scroll.appendChild(el("div", "sec", g.title));
       g.items.forEach(function(x){
@@ -283,15 +345,22 @@
       if(!ok) flash("La base n'a pas gardé la tâche (règle /extra pas publiée ?). Réessaie, ou préviens-moi.");
     }, 5000);
   }
-  // Libellés (sans majuscules ni accents) que cet enfant a déjà ce jour-là : sa journée habituelle + les tâches ponctuelles déjà données
+  // Ce que cet enfant a déjà ce jour-là, par libellé (sans majuscules ni accents) :
+  // "journee" (sa journée habituelle) ou "ponctuel" (tâche ponctuelle déjà donnée)
   function haveOn(day, kid){
     var set = {}, d = parseDay(day), noon = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0);
     var next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12, 0, 0), res = entries(), id, e;
-    if(K[kid]){ C.buildTasks(K[kid], noon, next).forEach(function(t){ set[H.norm(t.label)] = 1; }); }
-    if(res[day]){ for(id in res[day]){ if(has(res[day], id)){ e = res[day][id]; if(e.kids.indexOf(kid) !== -1) set[H.norm(e.label)] = 1; } } }
+    if(K[kid]){ C.buildTasks(K[kid], noon, next).forEach(function(t){ set[H.norm(t.raw || t.label)] = "journee"; }); }
+    if(res[day]){ for(id in res[day]){ if(has(res[day], id)){ e = res[day][id]; if(e.kids.indexOf(kid) !== -1) set[H.norm(e.label)] = "ponctuel"; } } }
     return set;
   }
   function dayChanged(){ return C.ymd(new Date()) !== todayStr; }
+  // « Redonner quand même » : le premier appui avertit, le second (dans les 10 s, pour la même tâche) ajoute
+  function resetAgain(){
+    ui.again = null;
+    if(againTimer){ clearTimeout(againTimer); againTimer = null; }
+    var b = $("add"); if(b){ b.textContent = "Ajouter la tâche"; b.className = "btn ok big"; }
+  }
   function add(){
     var n = Date.now();
     if(n - addAt < 1500) return;   // double appui
@@ -305,23 +374,35 @@
     if(label.length > MAXLEN){ flash("Tâche trop longue (" + MAXLEN + " signes au plus, là " + label.length + ") : raccourcis-la."); return; }
     if(!days.length){ flash("Choisis au moins un jour dans le calendrier."); return; }
     if(!kids.length){ flash("Choisis au moins un enfant."); return; }
-    // on n'ajoute pas une tâche que l'enfant a déjà ce jour-là (elle le bloquerait deux fois)
-    var pairs = [], skipped = [], norm = H.norm(label);
+    // Déjà donnée ce jour-là, ou déjà dans sa journée : on le dit, et on la redonne seulement après un second appui
+    var pairs = [], again = [], norm = H.norm(label), sig;
     days.forEach(function(d){
       kids.forEach(function(k){
-        if(haveOn(d, k)[norm]) skipped.push(kidName(k) + " " + shortDay(d)); else pairs.push([d, k]);
+        var had = haveOn(d, k)[norm];
+        pairs.push([d, k]);
+        if(had) again.push(kidName(k) + " " + shortDay(d) + (had === "journee" ? " (dans sa journée)" : ""));
       });
     });
-    if(!pairs.length){ flash("Déjà prévue pour : " + skipped.join(", ") + ". Rien n'a été ajouté."); return; }
+    sig = norm + "|" + days.join(",") + "|" + kids.join(",");
+    if(again.length && !(ui.again === sig && n - ui.againAt > 700)){
+      resetAgain();
+      ui.again = sig; ui.againAt = n;
+      flash("Déjà donnée : " + again.join(", ") + ". Appuie encore sur « Redonner » pour la donner une fois de plus : l'enfant la verra à part, même s'il a déjà fait la première.");
+      var b = $("add"); b.textContent = "Redonner quand même"; b.className = "btn big warnbtn";
+      againTimer = setTimeout(resetAgain, 10000);
+      return;
+    }
+    resetAgain();
     addAt = n;
-    var id = newId(), value = ($("must").checked ? "1" : "0") + "|" + label;
+    var must = $("must").checked, id = newId(), value = (must ? "1" : "0") + "|" + label;
     pairs.forEach(function(p){ S.setExtra(p[0], p[1] + "_" + id, value); });
     checkSaved(pairs, id);
+    remember(label, must);
     var who = [], when = [];
     pairs.forEach(function(p){ if(who.indexOf(kidName(p[1])) === -1) who.push(kidName(p[1])); if(when.indexOf(shortDay(p[0])) === -1) when.push(shortDay(p[0])); });
-    flash("✓ « " + label + " » ajoutée pour " + who.join(", ") + " · " + when.join(", ") + (skipped.length ? " (déjà prévue, non ajoutée : " + skipped.join(", ") + ")" : ""));
+    flash("✓ « " + label + " » " + (again.length ? "redonnée" : "ajoutée") + " pour " + who.join(", ") + " · " + when.join(", "));
     $("label").value = "";
-    renderSugg(); renderUpcoming();
+    renderSugg(); renderUpcoming(); renderSaved();
   }
 
   // ---- À venir ----
@@ -330,13 +411,13 @@
     if(ui.confirm === key){
       if(n - armedAt < 700) return;
       ui.confirm = null; if(confirmTimer){ clearTimeout(confirmTimer); confirmTimer = null; }
-      fn(); renderUpcoming();
+      fn(); renderUpcoming(); renderSaved();
       return;
     }
     ui.confirm = key; armedAt = n;
     if(confirmTimer) clearTimeout(confirmTimer);
-    confirmTimer = setTimeout(function(){ ui.confirm = null; confirmTimer = null; renderUpcoming(); }, 5000);
-    renderUpcoming();
+    confirmTimer = setTimeout(function(){ ui.confirm = null; confirmTimer = null; renderUpcoming(); if(!renaming()) renderSaved(); }, 5000);
+    renderUpcoming(); renderSaved();
   }
   function renderUpcoming(){
     var box = $("upcoming"), res = entries(), days = [], d, i;
@@ -353,13 +434,15 @@
     if(!days.length){ box.appendChild(el("div", "empty", "Aucune tâche ponctuelle à venir.")); return; }
     days.forEach(function(day){
       box.appendChild(el("div", "sec", dayText(day)));
-      var ids = [], id;
+      var ids = [], id, count = {};
       for(id in res[day]){ if(has(res[day], id)) ids.push(id); }
       ids.sort();
+      ids.forEach(function(idv){ var nl = H.norm(res[day][idv].label); count[nl] = (count[nl] || 0) + 1; });
       ids.forEach(function(idv){
-        var e = res[day][idv], row = el("div", "row"), nm = el("div", "nm", e.label);
+        var e = res[day][idv], row = el("div", "row"), nm = el("div", "nm", e.label), at = C.givenAt(idv);
         e.kids.sort(function(a, b){ return KIDS.indexOf(a) - KIDS.indexOf(b); });
-        nm.appendChild(el("small", null, e.kids.map(kidName).join(", ") + (e.must ? "" : " · facultative")));
+        nm.appendChild(el("small", null, e.kids.map(kidName).join(", ") + (e.must ? "" : " · facultative") +
+          (count[H.norm(e.label)] > 1 && at ? " · donnée à " + at : "")));   // la même tâche plusieurs fois ce jour-là
         row.appendChild(nm);
         var key = day + "|" + idv, armed = ui.confirm === key;
         var x = el("button", "x" + (armed ? " armed" : ""), armed ? "Retirer ?" : "✕"); x.type = "button";
@@ -377,26 +460,68 @@
     days.forEach(function(d){ if(/^\d\d\d\d-\d\d-\d\d$/.test(d) && d < limit) S.clearExtra(d); });
   }
 
+  // ---- Les tâches gardées : renommer, supprimer (comme « Tous les articles » des courses) ----
+  function renaming(){ var a = document.activeElement; return !!(a && $("savedList").contains(a)); }
+  function renderSaved(){
+    var box = $("savedList"), all = saved();
+    $("savedTitle").textContent = "🗂️ Tâches gardées" + (all.length ? " (" + all.length + ")" : "") + " : renommer, supprimer";
+    box.innerHTML = "";
+    if(!S.known("config")){
+      box.appendChild(el("div", "empty", Date.now() - startedAt > 8000 ? "Impossible de charger la liste (pas de réseau, ou règle /config à publier)." : "Chargement…"));
+      return;
+    }
+    if(!all.length){ box.appendChild(el("div", "empty", "La liste se remplit toute seule : chaque tâche donnée y est gardée.")); return; }
+    box.appendChild(el("div", "sh-sub", "Chaque tâche donnée est gardée ici, la dernière donnée en haut, pour la redonner d'un appui (« Déjà données »)."));
+    all.forEach(function(s){
+      var row = el("div", "row"), nm = el("div", "nm", s.label);
+      nm.appendChild(el("small", null, s.must ? "avant l'écran" : "facultative"));
+      row.appendChild(nm);
+      row.appendChild(btn("✎", "sm ghost", function(){ ui.renaming = ui.renaming === s.id ? null : s.id; ui.renameText = s.label; renderSaved(); }));
+      var key = "del:" + s.id, armed = ui.confirm === key;
+      var x = el("button", "x" + (armed ? " armed" : ""), armed ? "Supprimer ?" : "🗑"); x.type = "button";
+      x.onclick = function(){ twoTap(key, function(){ S.setConfig("ponctuel", s.id, null); }); };
+      row.appendChild(x);
+      box.appendChild(row);
+      if(ui.renaming !== s.id) return;
+      var f = el("div", "inline"), inp = el("input");
+      inp.type = "text"; inp.maxLength = MAXLEN; inp.value = ui.renameText; inp.setAttribute("autocomplete", "off");
+      inp.oninput = function(){ ui.renameText = inp.value; };
+      f.appendChild(inp);
+      f.appendChild(btn("Enregistrer", "ok", function(){
+        var l = cleanLabel(ui.renameText), other = findSaved(l);
+        if(!l){ flash("Écris la tâche."); return; }
+        if(l.length > MAXLEN){ flash("Tâche trop longue (" + MAXLEN + " signes au plus) : raccourcis-la."); return; }
+        if(other && other.id !== s.id){ flash("« " + l + " » est déjà dans la liste."); return; }
+        S.setConfig("ponctuel", s.id, (s.must ? "1" : "0") + "|" + l);
+        ui.renaming = null; renderSaved(); renderSugg();
+      }));
+      f.appendChild(btn("Annuler", "ghost", function(){ ui.renaming = null; renderSaved(); }));
+      box.appendChild(f);
+    });
+  }
+
   function render(){
     renderStatus();
     renderSugg(); renderLib(); renderQuick(); renderCal(); renderPicked(); renderWho();
-    renderUpcoming();
+    renderUpcoming(); renderSaved();
   }
   function onChange(){
     renderStatus();
     prune();
-    renderUpcoming();   // ces deux-là ne touchent pas au champ en cours de saisie
+    seed();
+    renderUpcoming();   // ces trois-là ne touchent pas au champ en cours de saisie
     renderSugg();
+    if(!renaming()) renderSaved();
   }
 
-  $("label").oninput = renderSugg;
+  $("label").oninput = function(){ resetAgain(); renderSugg(); };
   $("libBtn").onclick = function(){ ui.showLib = !ui.showLib; renderLib(); };
   $("add").onclick = add;
 
-  S.watch([], [], onChange, ["extra"]);
+  S.watch([], [], onChange, ["extra", "config"]);
   render();
   // page restée ouverte la nuit : « aujourd'hui » doit changer (on ne recharge pas sous les doigts de quelqu'un qui écrit)
   function reloadIfNewDay(){ if(dayChanged() && !$("label").value){ location.reload(); } }
   document.addEventListener("visibilitychange", function(){ if(!document.hidden) reloadIfNewDay(); });
-  setInterval(function(){ reloadIfNewDay(); renderStatus(); if(!S.known("extra")) renderUpcoming(); }, 3000);
+  setInterval(function(){ reloadIfNewDay(); renderStatus(); if(!S.known("extra")) renderUpcoming(); if(!S.known("config") && !renaming()) renderSaved(); }, 3000);
 })();

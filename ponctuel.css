@@ -21,3 +21,4 @@
 .opt-line{display:flex;align-items:center;font-weight:800;font-size:1.05rem;}
 .opt-line input{width:24px;height:24px;margin-right:10px;}
 .btn.big{width:100%;margin:12px 0 2px;font-size:1.1rem;min-height:52px;}
+.btn.warnbtn{background:var(--warn);color:#fff;}

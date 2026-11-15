@@ -52,6 +52,11 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
     <button class="btn ok big" id="add" type="button">Ajouter la tâche</button>
   </div>
 
+  <details class="box" id="savedBox">
+    <summary id="savedTitle">🗂️ Tâches gardées : renommer, supprimer</summary>
+    <div id="savedList"></div>
+  </details>
+
   <div class="box" id="upcoming"></div>
 </div>
 

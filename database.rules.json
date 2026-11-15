@@ -81,6 +81,12 @@
           ".validate": "$id.matches(/^\\d\\d\\d\\d\\d\\d\\d\\d(jeremy|liam|nina)$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 60 && newData.val().matches(/^[^|<>]+$/)"
         }
       },
+      "ponctuel": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+        "$id": {
+          ".validate": "$id.matches(/^[a-z0-9]+$/) && $id.length <= 30 && newData.isString() && newData.val().matches(/^[01]\\|[^|<>]+$/) && newData.val().length <= 82"
+        }
+      },
       "$kid": {
         ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
         ".validate": "$kid.matches(/^(jeremy|liam|nina)$/)",
