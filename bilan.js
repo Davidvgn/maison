@@ -69,6 +69,10 @@
     stop([window.LOAD_FAILED ? "La page n'a pas pu se charger entièrement : recharge-la." : "La synchronisation n'a pas pu démarrer."]);
     return;
   }
+  // Tablette marquée « partagée avec les enfants » mais code parent pas chargé : la page reste fermée
+  var marked = false;
+  try{ marked = !!localStorage.getItem("maison:partage"); }catch(eMark){}
+  if(marked && !window.ParentLock){ stop(["La page n'a pas pu se charger entièrement : recharge-la."]); return; }
   if(!S.enabled){
     stop([window.LOAD_FAILED ? "La page n'a pas pu se charger entièrement : recharge-la." : "La synchronisation n'est pas configurée sur ce site."]);
     return;
@@ -79,7 +83,7 @@
   app.style.display = "block";
 
   // ---- La semaine affichée (du lundi au dimanche) ----
-  var now = C.now(), todayStr = C.ymd(now), startedAt = Date.now();
+  var now = C.now(), todayStr = C.ymd(now), waitSince = 0;
   function noon(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0); }
   function addDays(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12, 0, 0); }
   function mondayOf(d){ var x = noon(d); return addDays(x, -((x.getDay() + 6) % 7)); }
@@ -378,13 +382,16 @@
       box.appendChild(btn("Réessayer", "", load));
       return;
     }
-    // les décisions déjà prises (/bilan) doivent être là avant tout bouton : sinon un pardon noté sur l'autre téléphone serait écrasé
-    if(!S.known("config") || !S.known("extra") || !S.known("bilan")){
-      box.appendChild(el("div", "empty", Date.now() - startedAt > 8000
+    // les décisions déjà prises (/bilan) doivent venir de la base, pas de la copie de l'appareil, avant tout bouton :
+    // sinon un pardon noté sur l'autre téléphone serait écrasé (à l'ouverture comme au réveil de la page)
+    if(!S.known("config") || !S.known("extra") || !S.fresh("bilan")){
+      if(!waitSince) waitSince = Date.now();   // depuis l'ouverture, ou depuis le réveil de la page
+      box.appendChild(el("div", "empty", Date.now() - waitSince > 8000
         ? "Impossible de charger les réglages et les décisions de la semaine (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
         : "Chargement des réglages…"));
       return;
     }
+    waitSince = 0;
     KIDS.forEach(function(k){ if(K[k]) renderKid(k, box); });
     $("foot").textContent = "Comptent les tâches obligatoires des jours finis, et une seule fois les tâches « 1 fois ce week-end » quand le dimanche est fini. " +
       "Ne comptent pas : les facultatives, les tâches de la maison (lave-vaisselle, sèche-linge, étendage), aujourd'hui. " +
@@ -397,6 +404,6 @@
   load();
   setInterval(function(){
     renderStatus();
-    if(!ui.loading && !ui.err && (!S.known("config") || !S.known("extra") || !S.known("bilan"))) render();   // « Chargement… » puis message d'erreur
+    if(!ui.loading && !ui.err && (!S.known("config") || !S.known("extra") || !S.fresh("bilan"))) render();   // « Chargement… » puis message d'erreur
   }, 3000);
 })();

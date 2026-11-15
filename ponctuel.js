@@ -57,6 +57,10 @@
     stop([window.LOAD_FAILED ? "La page n'a pas pu se charger entièrement : recharge-la." : "La synchronisation n'a pas pu démarrer."]);
     return;
   }
+  // Tablette marquée « partagée avec les enfants » mais code parent pas chargé : la page reste fermée
+  var marked = false;
+  try{ marked = !!localStorage.getItem("maison:partage"); }catch(eMark){}
+  if(marked && !window.ParentLock){ stop(["La page n'a pas pu se charger entièrement : recharge-la."]); return; }
   if(!S.enabled){
     stop([window.LOAD_FAILED ? "La page n'a pas pu se charger entièrement : recharge-la." : "La synchronisation n'est pas configurée sur ce site."]);
     return;
@@ -153,7 +157,7 @@
   function saved(){   // [{id, label, must}], la plus récente d'abord
     var g = S.getGroup("config", "ponctuel"), out = [], k, v, p;
     for(k in g){
-      if(!has(g, k)) continue;
+      if(!has(g, k) || k === MARK_ID) continue;   // la marque de la reprise n'est pas une tâche
       v = String(g[k]); p = v.indexOf("|");
       if(p === 1 && v.length > 2) out.push({id: k, label: v.slice(2), must: v.charAt(0) !== "0"});
     }
@@ -173,27 +177,28 @@
     S.setConfig("ponctuel", newId(), (must ? "1" : "0") + "|" + label);
   }
   // Première ouverture après la mise à jour : les tâches données ces 15 derniers jours rejoignent la liste gardée.
-  // Une seule fois : seulement si la liste gardée est encore vide, et jamais deux fois sur le même appareil
-  // (une tâche supprimée ou renommée de la liste ne doit pas revenir à l'ouverture suivante).
-  var SEED_K = "maison:ponctuel:reprise";
+  // Une seule fois pour toute la famille : une marque est posée dans la base (et sur l'appareil), et la reprise ne se fait
+  // que si la liste gardée est vide dans la base (pas seulement dans la copie de l'appareil). Une tâche supprimée
+  // ou renommée de la liste ne revient donc jamais, depuis aucun appareil.
+  // Pour chaque tâche, c'est la dernière fois qu'elle a été donnée qui compte (sa place en tête, son « avant l'écran »).
+  var SEED_K = "maison:ponctuel:reprise", MARK_ID = "repris";
   function seed(){
-    if(seeded || !S.known("config") || !S.known("extra")) return;
+    if(seeded || !S.fresh("config") || !S.fresh("extra")) return;
     seeded = true;
-    var done = false;
-    try{ done = !!localStorage.getItem(SEED_K); localStorage.setItem(SEED_K, "1"); }catch(e0){ done = true; }
-    if(done || saved().length) return;
-    var res = entries(), days = [], d, i, ids, j, e, have = {}, all = saved();
-    for(i = 0; i < all.length; i++) have[H.norm(all[i].label)] = 1;
-    for(d in res){ if(has(res, d)) days.push(d); }
-    days.sort();   // du plus ancien au plus récent : la plus récente finit en tête
-    for(i = 0; i < days.length; i++){
-      ids = keys(res[days[i]]).sort();
-      for(j = 0; j < ids.length; j++){
-        e = res[days[i]][ids[j]];
-        if(have[H.norm(e.label)]) continue;
-        have[H.norm(e.label)] = 1;
-        S.setConfig("ponctuel", ids[j], (e.must ? "1" : "0") + "|" + e.label);
-      }
+    if(has(S.getGroup("config", "ponctuel"), MARK_ID)) return;   // déjà faite, ici ou sur un autre appareil
+    var local = false;
+    try{ local = !!localStorage.getItem(SEED_K); localStorage.setItem(SEED_K, "1"); }catch(e0){ local = true; }
+    var empty = !saved().length;
+    S.setConfig("ponctuel", MARK_ID, "0|reprise faite");
+    if(local || !empty) return;
+    var res = entries(), list = [], d, id, i, e, have = {};
+    for(d in res){ if(has(res, d)){ for(id in res[d]){ if(has(res[d], id)) list.push(res[d][id]); } } }
+    list.sort(function(a, b){ return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0); });   // la dernière donnée d'abord (l'identifiant commence par l'heure)
+    for(i = 0; i < list.length; i++){
+      e = list[i];
+      if(have[H.norm(e.label)]) continue;
+      have[H.norm(e.label)] = 1;
+      S.setConfig("ponctuel", e.id, (e.must ? "1" : "0") + "|" + e.label);
     }
   }
   function keys(o){ var out = [], k; for(k in o){ if(has(o, k)) out.push(k); } return out; }

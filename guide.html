@@ -40,15 +40,29 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
 </script>
 </head>
 <body>
-<div class="g-head" id="head"><div class="g-back" id="back">← Retour</div><h1 id="title">Comment faire</h1></div>
-<div id="steps"></div>
+<div class="g-head" id="head"><div class="g-back" id="back" onclick="location.href='index.html'">← Retour</div><h1 id="title">Comment faire</h1></div>
+<div id="steps"><p>Chargement… Si rien ne s'affiche, recharge la page.</p></div>
 <button id="finish">C'est fait ✅</button>
 <div id="left"></div>
 <script>
 (function(){
   var q=["children.js","firebase-config.js","sync.js","chores-core.js","guide.js"], t=Date.now();
+  // Un script n'a pas pu se charger (réseau coupé en plein chargement) : bandeau « Recharger », et nouvel essai tout seul
+  function failed(){
+    if(!window.LOAD_FAILED) return false;
+    var b=document.createElement("div"), tx=document.createElement("span"), r=document.createElement("button"), h=document.createElement("a");
+    b.style.cssText="position:fixed;left:0;right:0;top:0;z-index:900;background:#d6392d;color:#fff;padding:10px 14px;font:700 1rem -apple-system,Roboto,Helvetica,Arial,sans-serif;display:flex;align-items:center;flex-wrap:wrap;";
+    tx.style.cssText="flex:1 1 200px;margin:4px 8px 4px 0;"; tx.textContent="⚠️ La page n'a pas pu se charger entièrement.";
+    r.type="button"; r.textContent="Recharger"; r.onclick=function(){ location.reload(); };
+    r.style.cssText="border:none;border-radius:10px;padding:10px 14px;font-weight:800;font-size:1rem;background:#fff;color:#d6392d;margin-right:12px;";
+    h.href="index.html"; h.textContent="Accueil"; h.style.cssText="color:#fff;font-weight:800;";
+    b.appendChild(tx); b.appendChild(r); b.appendChild(h); document.body.appendChild(b);
+    setTimeout(function(){ location.reload(); }, 60000);   // tablette ou téléphone resté allumé : nouvel essai tout seul
+    document.addEventListener("visibilitychange", function(){ if(!document.hidden) location.reload(); });
+    return true;
+  }
   function next(){
-    if(!q.length) return;
+    if(!q.length){ failed(); return; }
     var s=document.createElement("script"); s.src=q.shift()+(location.protocol==="file:"?"":"?t="+t); s.onload=next; s.onerror=function(){ window.LOAD_FAILED=true; next(); }; document.body.appendChild(s);
   }
   next();

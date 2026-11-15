@@ -536,6 +536,7 @@
     this.path = isAux(base[0]) ? "/" + base[0] : "/done/" + base.join("/");
     this.es = null; this.timer = null; this.renew = null;
     this.gen = 0; this.fails = 0; this.denials = 0; this.gotData = false; this.lastSeen = 0;
+    this.fresh = false;   // a reçu l'état de la base depuis son dernier (re)démarrage (la copie de l'appareil ne compte pas)
     this.usePoll = !window.EventSource || pollRemembered();
     this.stopped = false; this.cancelled = false;
   }
@@ -543,6 +544,8 @@
     var s = this;
     if(s.stopped || s.cancelled) return;
     s.clear();
+    // flux relancé : ce qu'on a peut avoir changé dans la base entre-temps (sauf l'interrogation régulière, toutes les 20 s)
+    if(!(s.usePoll && s.fresh && Date.now() - s.lastSeen < 30000)) s.fresh = false;
     if(hidden()) return;                    // écran masqué : wake() rouvrira
     var g = s.gen;                          // tout appel plus récent à start()/clear() rend celui-ci caduc
     withToken(function(err, tok){
@@ -561,7 +564,7 @@
           var m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
           if(!m) return;
           if(!s.gotData){ s.gotData = true; rememberPoll(false); }
-          s.fails = 0; netDown = false;
+          s.fails = 0; netDown = false; s.fresh = true;
           if(isAux(s.base[0])){ knownRoots[s.base[0]] = true; markSeen(s.base[0]); }
           applyAt(s.base, m.path, m.data, merge);
           notify();
@@ -614,7 +617,7 @@
     req("GET", DB + s.path + ".json?auth=" + encodeURIComponent(tok), null, null, 15000, function(st, j){
       if(s.stopped || g !== s.gen) return;
       if(st === 200){
-        s.fails = 0; s.gotData = true; s.lastSeen = Date.now(); netDown = false;
+        s.fails = 0; s.gotData = true; s.lastSeen = Date.now(); netDown = false; s.fresh = true;
         if(s.esFailed && !light(s)){ rememberPoll(true); s.esFailed = false; }   // le réseau marche mais pas EventSource : on s'en souvient
         s.denials = 0;
         // la maison : le flux en direct a pu échouer parce que les droits n'étaient pas encore publiés, pas parce qu'EventSource est cassé : on le retente
@@ -709,7 +712,7 @@
   }
 
   // ---- Écran masqué / rallumé, réseau revenu, autre onglet ----
-  function sleep(){ for(var i = 0; i < streams.length; i++) streams[i].clear(); }
+  function sleep(){ for(var i = 0; i < streams.length; i++){ streams[i].clear(); streams[i].fresh = false; } }   // au réveil, on attend la base
   var lastRoleCheck = 0;
   function recheckIfDenied(){
     if(denied && signedIn() && Date.now() - lastRoleCheck > 20000){ lastRoleCheck = Date.now(); checkRole(); }
@@ -790,6 +793,12 @@
     groups: groups,
     houseKnown: function(){ return !!knownRoots.house; },
     known: function(root){ return !!knownRoots[root]; },
+    // Reçu de la base depuis l'ouverture ou le réveil de la page (pas seulement la copie de l'appareil) :
+    // à attendre avant de réécrire un réglage d'après ce qu'on lit (argent de poche, sport, bilan…)
+    fresh: function(root){
+      for(var i = 0; i < streams.length; i++){ if(streams[i].base[0] === root && streams[i].base.length === 1 && streams[i].fresh) return true; }
+      return false;
+    },
     seenAt: seenAt,
     watch: watch,
     state: state,

@@ -175,7 +175,7 @@
     var stepsEl=document.getElementById("steps");
     stepsEl.insertBefore(tbox, stepsEl.children[1]);
     var box=document.getElementById("tBox");
-    function stopT(){ if(tick){ clearInterval(tick); tick=null; } box.className="gtimer"; }
+    var stopT=function(){ if(tick){ clearInterval(tick); tick=null; } box.className="gtimer"; };   // pas de « function » dans un bloc (vieux navigateurs)
     box.querySelector(".gstop").onclick=stopT;
     var tb=tbox.querySelectorAll(".gbtn");
     for(var bi=0;bi<tb.length;bi++){

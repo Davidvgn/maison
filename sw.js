@@ -1,20 +1,26 @@
 /* ================================================================
    Hors réseau : le site garde une copie de ses pages sur l'appareil.
    - Avec réseau : chaque page et chaque script viennent du site, comme
-     avant (toujours la dernière version), et la copie se met à jour au passage.
+     avant (toujours la dernière version).
    - Sans réseau, ou réseau qui ne répond pas en 4 s (magasin) : la copie sert.
      Les coches et la liste de courses ont déjà leur propre copie (sync.js) :
      la page s'ouvre avec la dernière liste reçue, et ce qui est coché part
      au retour du réseau.
+   - La copie ne change que d'un bloc : tous les fichiers de FILES sont
+     retéléchargés, et ce n'est que si TOUS sont arrivés qu'ils remplacent
+     la copie. Sinon, l'ancienne copie reste entière. Jamais de mélange d'une
+     page neuve et d'un script ancien. Cette revérification se fait à
+     l'installation, puis au plus toutes les 10 min, à l'ouverture d'une page
+     avec réseau : la copie suit donc le site au plus tard 10 min après une
+     mise à jour (à une ouverture avec réseau).
    - Une page et ses scripts viennent du même endroit : tout du site, ou tout
-     de la copie. Jamais une page neuve avec un script ancien (ou l'inverse)
-     après une mise à jour : si le réseau lâche en plein chargement, la page
-     propose de recharger (et se rouvre alors depuis la copie).
+     de la copie. Si le réseau lâche en plein chargement, la page propose de
+     recharger (et se rouvre alors depuis la copie).
    - Seuls les fichiers du site sont gardés : jamais la base Firebase, la
      connexion, la météo ni les vacances (autres adresses, jamais touchées).
-   - Après une première ouverture avec réseau, TOUTES les pages sont gardées
-     (pas seulement celle qu'on a ouverte), et revérifiées au plus toutes les 10 min.
-   Fichier ajouté au site : l'ajouter aussi à FILES ci-dessous.
+   Fichier ajouté au site : l'ajouter aussi à FILES ci-dessous (un fichier
+   absent de FILES n'est jamais gardé). Fichier retiré du site : le retirer
+   aussi de FILES (un fichier introuvable empêche toute mise à jour de la copie).
    JavaScript ancien (ES5), comme le reste du site.
    ================================================================ */
 var CACHE = "maison-1";
@@ -30,9 +36,9 @@ var WAIT = 4000;        // le réseau a 4 s pour répondre, ensuite la copie ser
 var LONG = 15000;       // une page venue du site attend ses scripts du site jusqu'à 15 s (pas de mélange de versions)
 var QUIET = 30000;      // après un échec, la copie sert directement pendant 30 s (pas 4 s d'attente par fichier)
 var REFRESH = 600000;   // la copie complète est revérifiée au plus toutes les 10 min, quand le réseau répond
-var lastFail = 0, lastRefresh = 0;
+var lastFail = 0, lastRefresh = 0, refreshing = null;
 var BASE = self.registration.scope;   // https://davidvgn.github.io/maison/
-var MARK = BASE + "__copie-revue";    // heure de la dernière revérification, gardée avec la copie (le service s'arrête souvent)
+var MARK = BASE + "__copie-revue";    // heure de la dernière revérification réussie, gardée avec la copie (le service s'arrête souvent)
 
 // Une page = une copie : « liam.html?t=… », « liam.html » et « ./ » (pour index.html) sont rangés ensemble
 function keyOf(url){
@@ -42,17 +48,31 @@ function keyOf(url){
 }
 function storable(resp){ return !!(resp && resp.ok && resp.type === "basic" && !resp.redirected); }
 
-// Revérifie toute la copie : requêtes conditionnelles, presque rien ne transite quand rien n'a changé
-function refreshAll(){
+// Revérifie toute la copie, en tout ou rien : chaque fichier est téléchargé en entier (requêtes conditionnelles :
+// presque rien ne transite quand rien n'a changé) ; la copie n'est remplacée que si tous sont arrivés.
+// strict : à l'installation, un échec fait échouer l'installation (le navigateur réessaiera à la prochaine ouverture).
+function refreshAll(strict){
+  if(refreshing) return refreshing;
   lastRefresh = Date.now();
-  return caches.open(CACHE).then(function(cache){
-    return Promise.all(FILES.map(function(f){
-      var url = new URL(f, BASE).href;
-      return fetch(new Request(url, {cache: "no-cache"})).then(function(resp){
-        if(storable(resp)) return cache.put(keyOf(url), resp);
-      }, function(){});
-    })).then(function(){ return cache.put(MARK, new Response(String(Date.now()))); });
+  refreshing = Promise.all(FILES.map(function(f){
+    var url = new URL(f, BASE).href;
+    return fetch(new Request(url, {cache: "no-cache"})).then(function(resp){
+      if(!storable(resp)) throw new Error("fichier " + f + " : " + resp.status);
+      return resp.arrayBuffer().then(function(body){
+        return {key: keyOf(url), body: body, init: {status: resp.status, statusText: resp.statusText, headers: resp.headers}};
+      });
+    });
+  })).then(function(all){
+    return caches.open(CACHE).then(function(cache){
+      return Promise.all(all.map(function(x){ return cache.put(x.key, new Response(x.body, x.init)); }))
+        .then(function(){ return cache.put(MARK, new Response(String(Date.now()))); });
+    });
+  }).then(function(){ refreshing = null; }, function(err){
+    refreshing = null;
+    lastRefresh = 0;   // pas à jour : on réessaiera à la prochaine ouverture avec réseau
+    if(strict) throw err;
   });
+  return refreshing;
 }
 function maybeRefresh(){
   if(Date.now() - lastRefresh < REFRESH) return Promise.resolve();
@@ -60,13 +80,13 @@ function maybeRefresh(){
     .then(function(r){ return r ? r.text() : "0"; })
     .then(function(t){
       var last = parseInt(t, 10) || 0;
-      if(Date.now() - last < REFRESH){ lastRefresh = last; return; }
-      return refreshAll();
+      if(Date.now() - last < REFRESH && Date.now() >= last){ lastRefresh = Date.now(); return; }
+      return refreshAll(false);
     }).then(null, function(){});
 }
 
 self.addEventListener("install", function(e){
-  e.waitUntil(refreshAll().then(function(){ return self.skipWaiting(); }));
+  e.waitUntil(refreshAll(true).then(function(){ return self.skipWaiting(); }));
 });
 self.addEventListener("activate", function(e){
   e.waitUntil(caches.keys().then(function(keys){
@@ -89,7 +109,7 @@ function noCopy(req){
     '<p><a href="index.html" style="color:#2f6fd0;font-weight:800">← Les pages de la maison</a></p></body></html>',
     {status: 200, headers: {"Content-Type": "text/html; charset=utf-8"}});
 }
-// Réseau, avec un délai : une réponse arrivée trop tard met quand même la copie à jour.
+// Réseau, avec un délai. Rien n'est rangé dans la copie au passage (elle ne change qu'en bloc, voir refreshAll).
 // Une page (navigation) est toujours revérifiée auprès du site (requête conditionnelle, légère) : sans ça, le
 // navigateur la sert de son propre cache pendant 10 min (GitHub Pages), même sans réseau, et elle passerait pour
 // « venue du site » alors que ses scripts, eux, ne peuvent plus venir du site.
@@ -99,14 +119,10 @@ function fromNetwork(req, wait){
     var late = false;
     var timer = setTimeout(function(){ late = true; reject(new Error("délai dépassé")); }, wait);
     fetch(nav ? new Request(req.url, {cache: "no-cache", credentials: "same-origin"}) : req).then(function(resp){
-      if(nav && resp.redirected){ clearTimeout(timer); if(!late) resolve(Response.redirect(resp.url, 302)); return; }
       clearTimeout(timer);
-      if(storable(resp)){
-        var copy = resp.clone();
-        caches.open(CACHE).then(function(cache){ return cache.put(keyOf(req.url), copy); }).then(null, function(){});
-      }
       if(late) return;
-      if(resp.status >= 500) reject(new Error("site indisponible"));   // panne de GitHub Pages : la copie vaut mieux
+      if(nav && resp.redirected) resolve(Response.redirect(resp.url, 302));
+      else if(resp.status >= 500) reject(new Error("site indisponible"));   // panne de GitHub Pages : la copie vaut mieux
       else resolve(resp);
     }, function(err){
       clearTimeout(timer);
@@ -115,7 +131,7 @@ function fromNetwork(req, wait){
   });
 }
 
-// D'où vient chaque page ouverte : « site » ou « copie ». Ses scripts viennent du même endroit.
+// D'où vient chaque page ouverte : « site », « copie », ou « echec » (un de ses scripts n'a pas pu venir du site).
 var origins = {}, order = [];
 function remember(id, from){
   if(!id) return;   // navigateur qui ne donne pas l'identifiant de la page : comportement simple (réseau d'abord)
@@ -124,32 +140,35 @@ function remember(id, from){
   while(order.length > 50) delete origins[order.shift()];
 }
 
-function answer(e){
+function answer(e, done){
   var req = e.request, nav = req.mode === "navigate", from = nav ? null : origins[e.clientId];
   if(from === "copie"){
     return fromCache(req).then(function(hit){
       return hit || fromNetwork(req, WAIT).then(null, function(){ return noCopy(req); });
     });
   }
+  if(from === "echec") return Promise.resolve(Response.error());   // la page a déjà un script en échec : elle propose de recharger, sans attendre
   if(from === "site"){
     // la page vient du site : ses scripts aussi, ou un échec net (la page dit alors « recharge »), jamais la copie
-    return fromNetwork(req, LONG).then(null, function(){ lastFail = Date.now(); return Response.error(); });
+    return fromNetwork(req, LONG).then(null, function(){ lastFail = Date.now(); remember(e.clientId, "echec"); return Response.error(); });
   }
   var offline = (self.navigator && self.navigator.onLine === false) || (Date.now() - lastFail < QUIET);
   if(offline){
     return fromCache(req).then(function(hit){
-      if(hit){ if(nav) remember(e.resultingClientId, "copie"); return hit; }
-      return fromNetwork(req, WAIT).then(function(resp){ if(nav) remember(e.resultingClientId, "site"); return resp; },
-                                         function(){ return noCopy(req); });
+      if(hit){ if(nav) remember(e.resultingClientId, "copie"); done(); return hit; }
+      return fromNetwork(req, WAIT).then(function(resp){ if(nav) remember(e.resultingClientId, "site"); done(); return resp; },
+                                         function(){ done(); return noCopy(req); });
     });
   }
   return fromNetwork(req, WAIT).then(function(resp){
-    if(nav){ remember(e.resultingClientId, "site"); e.waitUntil(maybeRefresh()); }
+    if(nav) remember(e.resultingClientId, "site");
+    done(nav ? maybeRefresh() : null);
     return resp;
   }, function(){
     lastFail = Date.now();
     return fromCache(req).then(function(hit){
       if(hit && nav) remember(e.resultingClientId, "copie");
+      done();
       return hit || noCopy(req);
     });
   });
@@ -160,5 +179,12 @@ self.addEventListener("fetch", function(e){
   if(req.method !== "GET") return;
   if(req.url.indexOf(BASE) !== 0) return;              // Firebase, connexion, météo, vacances : jamais touchés
   if(keyOf(req.url) === keyOf(BASE + "sw.js")) return;  // le navigateur vérifie lui-même ce fichier
-  e.respondWith(answer(e));
+  // La revérification de la copie prolonge la vie du service : promesse donnée tout de suite (un vieux Chrome
+  // refuse un waitUntil demandé plus tard), tenue quand la revérification est finie, ou aussitôt s'il n'y en a pas.
+  var release = function(){}, hold = new Promise(function(r){ release = r; });
+  try{ e.waitUntil(hold); }catch(err){}
+  e.respondWith(answer(e, function(p){ release(p ? p.then(null, function(){}) : null); }).then(function(resp){
+    release(null);   // déjà tenue si une revérification a été lancée (une promesse ne se tient qu'une fois)
+    return resp;
+  }, function(){ release(null); return noCopy(req); }));
 });

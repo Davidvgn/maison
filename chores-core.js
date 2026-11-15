@@ -330,8 +330,10 @@
       t.push({block:"avant19", emoji:"👚", label:"Préparer mes vêtements pour demain"});
     }
 
-    // Tant que l'état de la maison n'est pas branché, la tâche habituelle reste ; ensuite c'est le bouton « Lancé » des parents qui la déclenche
-    if(!houseLive(cfg.key)) t.push({block:"avant19", emoji:"🍽️", label:"Vider le lave-vaisselle", note:"D'abord je vérifie qu'il est propre. Si je ne sais pas, j'envoie un SMS pour demander si je dois le faire."});
+    // Tant que l'état de la maison n'est pas branché, la tâche habituelle reste ; ensuite c'est le bouton « Lancé » des parents qui la déclenche.
+    // Elle est toujours comptée dans la numérotation des identifiants, puis retirée : les identifiants des autres tâches
+    // ne dépendent pas de la maison branchée ou non (le bilan, qui ne la branche pas, retrouve les mêmes).
+    t.push({block:"avant19", emoji:"🍽️", label:"Vider le lave-vaisselle", note:"D'abord je vérifie qu'il est propre. Si je ne sais pas, j'envoie un SMS pour demander si je dois le faire.", fallback:true});
 
     t.push({block:"avant19", emoji:"👟", label:"Je vérifie que mes chaussures sont bien rangées dans le meuble à chaussures"});
     pushOwn("avant19");
@@ -358,7 +360,8 @@
       task.id=seen[id]>1?id+"_"+seen[id]:id;
       if(!task.own && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant
     });
-    return opts.keepHidden ? t : t.filter(function(task){ return !task.hidden; });
+    var live=houseLive(cfg.key);
+    return t.filter(function(task){ return (opts.keepHidden || !task.hidden) && !(task.fallback && live); });
   }
 
   // ---- Mémorisation des coches ----
@@ -402,6 +405,15 @@
   }
   // Comparaison des libellés comme sur la page des parents (shop.js, norm) : sans majuscules ni accents, trait d'union = espace
   var ACC={"à":"a","â":"a","ä":"a","é":"e","è":"e","ê":"e","ë":"e","î":"i","ï":"i","ô":"o","ö":"o","ù":"u","û":"u","ü":"u","ç":"c","œ":"oe","æ":"ae","ÿ":"y"};
+  // « demandée à 18:40 » le jour même ; donnée un autre jour : « demandée hier à 21:05 », « demandée le 14/11 à 21:05 »
+  function askedText(id, day){
+    var t=parseInt(String(id).slice(0,8),36);
+    if(!(t>1500000000000 && t<4000000000000)) return "";
+    var d=new Date(t), hm=pad2(d.getHours())+":"+pad2(d.getMinutes()), ds=ymd(d);
+    if(ds===ymd(day)) return "demandée à "+hm;
+    if(ds===ymd(addDays(day,-1))) return "demandée hier à "+hm;
+    return "demandée le "+pad2(d.getDate())+"/"+pad2(d.getMonth()+1)+" à "+hm;
+  }
   function sameText(s){
     var t=String(s).toLowerCase(), out="", i, c;
     for(i=0;i<t.length;i++){ c=t.charAt(i); out+=ACC[c]||c; }
@@ -428,12 +440,12 @@
       nl=sameText(label);
       count[nl]=(count[nl]||0)+1;
       out.push({block:"ponctuel", emoji:"⭐", label:esc(label), scope:"daily", optional:optional, gate:!optional, id:"ponctuel_"+m[2], extra:true,
-                rank:count[nl], same:nl, at:givenAt(m[2])});
+                rank:count[nl], same:nl, at:askedText(m[2], today)});
     }
     out.forEach(function(t){
       var several=count[t.same]>1;
       if(!several && !inDay[t.same]) return;
-      t.note=(several?(t.rank===1?"1re fois aujourd'hui":t.rank+"e fois aujourd'hui"):"En plus de celle de ma journée")+(t.at?" · demandée à "+t.at:"");
+      t.note=(several?(t.rank===1?"1re fois aujourd'hui":t.rank+"e fois aujourd'hui"):"En plus de celle de ma journée")+(t.at?" · "+t.at:"");
     });
     return out;
   }
