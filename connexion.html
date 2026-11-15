@@ -32,6 +32,12 @@
   a.home{display:block;text-align:center;color:#2f6fd0;font-weight:800;margin-top:16px;text-decoration:none;}
   .hide{display:none;}
 </style>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icone-180.png" />
+<script>
+// Hors réseau : sw.js garde une copie des pages sur l'appareil (FIREBASE.md, « Sans réseau »)
+try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").then(null, function(){}); }); }catch(e){}
+</script>
 </head>
 <body>
   <h1>🔐 Connexion de cet appareil</h1>

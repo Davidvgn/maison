@@ -8,6 +8,12 @@
 <meta name="theme-color" content="#5b8def" />
 <title>Ma journée — Liam</title>
 <link rel="stylesheet" href="chores.css" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icone-180.png" />
+<script>
+// Hors réseau : sw.js garde une copie des pages sur l'appareil (FIREBASE.md, « Sans réseau »)
+try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").then(null, function(){}); }); }catch(e){}
+</script>
 </head>
 <body>
 <header>

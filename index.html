@@ -6,12 +6,15 @@
 <meta name="theme-color" content="#5b8def" />
 <title>Les pages de la maison</title>
 <script>
-// Un appareil connecté en compte « famille » (parents) arrive directement sur la vue tablette : courses, tâches ponctuelles, maison, les trois enfants.
+// Un appareil connecté arrive directement sur sa page : la vue tablette pour le compte « famille » (parents),
+// la journée de l'enfant pour son téléphone. C'est aussi ce qu'ouvre l'icône de l'app installée (manifest.webmanifest).
 // index.html?tout=1 affiche quand même la liste complète des pages.
 (function(){
   try{
     var a=JSON.parse(localStorage.getItem("maison:auth")||"null");
-    if(a && a.role==="famille" && location.search.indexOf("tout=1")===-1) location.replace("tablet.html");
+    if(!a || !a.role || location.search.indexOf("tout=1")!==-1) return;
+    if(a.role==="famille") location.replace("tablet.html");
+    else if(/^(jeremy|liam|nina)$/.test(a.role)) location.replace(a.role+".html");
   }catch(e){}
 })();
 </script>
@@ -34,6 +37,12 @@
   footer{text-align:center;color:#aab6c8;font-size:.8rem;margin-top:24px;line-height:1.6;}
   footer a.setup{color:#6b7a90;font-weight:700;}
 </style>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icone-180.png" />
+<script>
+// Hors réseau : sw.js garde une copie des pages sur l'appareil (FIREBASE.md, « Sans réseau »)
+try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").then(null, function(){}); }); }catch(e){}
+</script>
 </head>
 <body>
   <h1>🏠 Les pages de la maison</h1>

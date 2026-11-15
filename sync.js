@@ -34,7 +34,7 @@
   var ROLES = ["jeremy", "liam", "nina", "famille"];
 
   var AUTH_K = "maison:auth", PENDING_K = "maison:pending", CACHE_K = "maison:cache:",
-      POLL_K = "maison:poll", EMAIL_K = "maison:lastEmail";
+      POLL_K = "maison:poll", EMAIL_K = "maison:lastEmail", SEEN_K = "maison:seen:";
 
   // ---- Petits outils ----
   function load(k){ try{ return JSON.parse(localStorage.getItem(k) || "null"); }catch(e){ return null; } }
@@ -101,7 +101,7 @@
 
   function forget(){
     auth = null; inflight = null; tree = {}; knownRoots = {};
-    save(AUTH_K, null); writeQ([]); pruneCache([]);
+    save(AUTH_K, null); writeQ([]); pruneCache([]); dropSeen();
     stopStreams(); notify();
   }
 
@@ -230,6 +230,25 @@
   var extraRoots = [];           // racines annexes demandées par la page (ex. ["shop"])
   var remoteSeq = {}, seq = 0;   // chemin -> n° du dernier changement reçu de la base
   var localAt = {};              // chemin -> dernière écriture confirmée par la base {t, v}
+
+  // Heure à laquelle un espace annexe (courses…) était à jour avec la base pour la dernière fois :
+  // sans réseau, la page peut dire de quand date ce qu'elle affiche (« liste de 10:42 »)
+  var seenSaved = {};
+  function markSeen(root){
+    var n = Date.now();
+    if(seenSaved[root] && n - seenSaved[root] < 20000) return;   // pas une écriture à chaque signe de vie
+    seenSaved[root] = n;
+    save(SEEN_K + root, n);
+  }
+  function seenAt(root){ var t = load(SEEN_K + root); return typeof t === "number" ? t : 0; }
+  function dropSeen(){
+    seenSaved = {};
+    try{
+      var drop = [], i, k;
+      for(i = 0; i < localStorage.length; i++){ k = localStorage.key(i); if(k && k.indexOf(SEEN_K) === 0) drop.push(k); }
+      for(i = 0; i < drop.length; i++) localStorage.removeItem(drop[i]);
+    }catch(e){}
+  }
 
   function loadCache(p){ var c = load(CACHE_K + p); tree[p] = (c && typeof c === "object") ? c : {}; }
   function saveCache(p){ save(CACHE_K + p, tree[p] || {}); }
@@ -511,14 +530,18 @@
           if(!m) return;
           if(!s.gotData){ s.gotData = true; rememberPoll(false); }
           s.fails = 0; netDown = false;
-          if(isAux(s.base[0])) knownRoots[s.base[0]] = true;
+          if(isAux(s.base[0])){ knownRoots[s.base[0]] = true; markSeen(s.base[0]); }
           applyAt(s.base, m.path, m.data, merge);
           notify();
         };
       }
       es.addEventListener("put", onData(false));
       es.addEventListener("patch", onData(true));
-      es.addEventListener("keep-alive", function(){ if(mine()) s.lastSeen = Date.now(); });
+      es.addEventListener("keep-alive", function(){
+        if(!mine()) return;
+        s.lastSeen = Date.now();
+        if(s.gotData && isAux(s.base[0])) markSeen(s.base[0]);   // flux vivant : la copie est à jour
+      });
       es.addEventListener("cancel", function(){   // la base ne permet plus de lire : droits retirés ?
         if(!mine()) return;
         if(isAux(s.base[0])){   // seul cet espace annexe est refusé : on réessaie plus tard, sans bannière « accès refusé »
@@ -564,7 +587,7 @@
         s.denials = 0;
         // la maison : le flux en direct a pu échouer parce que les droits n'étaient pas encore publiés, pas parce qu'EventSource est cassé : on le retente
         if(isAux(s.base[0]) && window.EventSource && !pollRemembered()) s.usePoll = false;
-        if(isAux(s.base[0])) knownRoots[s.base[0]] = true;
+        if(isAux(s.base[0])){ knownRoots[s.base[0]] = true; markSeen(s.base[0]); }
         applyAt(s.base, "/", j, false); keepLocalSince(t0, s.base); notify();
       }
       else if(st === 401 || st === 403){
@@ -732,6 +755,7 @@
     groups: groups,
     houseKnown: function(){ return !!knownRoots.house; },
     known: function(root){ return !!knownRoots[root]; },
+    seenAt: seenAt,
     watch: watch,
     state: state,
     // Toutes les périodes suivies ont reçu au moins une fois l'état de la base

@@ -253,12 +253,29 @@
   // Un envoi normal dure moins d'une seconde : on n'affiche « en cours d'envoi » que s'il traîne,
   // sinon un bandeau entrerait et sortirait de la page à chaque appui et ferait sauter les lignes.
   var sendingSince = 0;
+  function pad2(n){ return (n < 10 ? "0" : "") + n; }
+  // Sans réseau : de quand date la liste affichée (« liste à jour à 10:42 », « liste à jour le 14/11 à 18:05 »)
+  function freshness(){
+    var t = S.seenAt ? S.seenAt("shop") : 0;
+    if(!t) return "";
+    var d = new Date(t), hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    if(d.toDateString() === new Date().toDateString()) return " · liste à jour à " + hm;
+    return " · liste à jour le " + pad2(d.getDate()) + "/" + pad2(d.getMonth() + 1) + " à " + hm;
+  }
+  var connectingSince = 0;
   function status(){
-    var st = S.state(null), n = st.n || 0, s = n > 1 ? "s" : "";
+    var st = S.state(null), n = st.n || 0, s = n > 1 ? "s" : "", waiting = n ? " · " + n + " changement" + s + " en attente d'envoi" : "";
+    if(st.k !== "connecting") connectingSince = 0;
     if(st.k === "out"){ sendingSince = 0; return "🔒 Cet appareil n'est pas connecté"; }
     if(st.k === "denied") return "⛔ La base refuse l'accès à cet appareil";
     if(st.k === "config") return "⚙️ Réglage Firebase à revoir : les changements attendent sur l'appareil";
-    if(st.k === "offline") return "📴 Pas de réseau" + (n ? " · " + n + " changement" + s + " en attente d'envoi" : "");
+    if(st.k === "offline") return "📴 Pas de réseau" + freshness() + waiting;
+    // Le téléphone croit avoir du réseau (Wi-Fi du magasin, une barre) mais la base ne répond pas :
+    // on le dit au bout de 5 s, sans attendre la minute qui fait passer en « Pas de réseau »
+    if(st.k === "connecting"){
+      if(!connectingSince) connectingSince = Date.now();
+      if(Date.now() - connectingSince > 5000) return "⏳ La base ne répond pas (réseau ?)" + freshness() + waiting;
+    }
     if(n > 0){
       if(!sendingSince) sendingSince = Date.now();
       if(Date.now() - sendingSince < 2500) return null;

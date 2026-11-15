@@ -9,3 +9,4 @@ Les pages de la maison : la journée de chaque enfant (Jérémy, Liam, Nina), la
 - L'état de la maison (lave-vaisselle, sèche-linge, étendage) est dans `house.js`.
 - Les tâches ponctuelles données par les parents (un jour précis, un ou plusieurs enfants) : `ponctuel.html` ; elles s'affichent via `chores-core.js` (`extraTasks`).
 - La liste de courses : `shop.js` (données), `courses.html` (parents : vues « Préparer » et « En magasin »), `liste.html` (enfants).
+- Hors réseau : `sw.js` garde une copie du site sur chaque appareil (liste des fichiers gardés dans `FILES`) ; `manifest.webmanifest` et les `icone-*.png` en font une app à installer (Android : Chrome > Installer l'application). Détails dans [FIREBASE.md](FIREBASE.md), « Sans réseau ».

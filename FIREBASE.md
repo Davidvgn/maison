@@ -145,10 +145,10 @@ Commit, push : GitHub Pages met le site à jour en une ou deux minutes.
 ### 10. Connecter chaque appareil
 Sur chaque appareil : ouvrir la page de la maison > en bas, **🔐 Connexion de cet appareil** > e-mail + mot de passe du compte.
 
-- **Tablette Android** (et téléphones Android) : ouvre la page dans Chrome et connecte-toi (pastille rouge « 🔒 Connecter la tablette » en haut). Pour avoir une icône : menu ⋮ > Ajouter à l'écran d'accueil (vérifie sur la tablette ce que ton Chrome propose : le site n'a pas de manifeste, donc c'est un simple raccourci). En principe la connexion faite dans Chrome vaut aussi pour l'icône, puisque c'est le même navigateur ; si l'icône affiche « pas connecté », reconnecte depuis l'icône.
+- **Tablette Android** (et téléphones Android) : ouvre la page dans Chrome et connecte-toi (pastille rouge « 🔒 Connecter la tablette » en haut). Pour avoir l'app : menu ⋮ > **Installer l'application** (selon la version de Chrome : « Ajouter à l'écran d'accueil » > Installer). L'icône « Maison » ouvre la page de l'appareil en plein écran (la vue tablette pour un parent, sa journée pour un enfant) ; un appui long sur l'icône propose « En magasin » et « Préparer » (liste de courses). La connexion faite dans Chrome vaut pour l'app installée (même navigateur) ; si l'app affiche « pas connecté », reconnecte depuis l'app. Un raccourci fait avant l'app continue de marcher, et s'ouvre lui aussi sans réseau.
 - **iPhone/iPad** : mets la page de l'enfant en **icône d'écran d'accueil** (Partager > Sur l'écran d'accueil) et fais la connexion **depuis cette icône** (bandeau jaune « Appareil pas connecté » > Connecter). L'icône a son propre stockage, séparé de Safari, et elle échappe au ménage automatique de Safari : dans un simple onglet Safari, une page pas ouverte pendant plus d'une semaine perd sa connexion, et il faut la refaire.
 - Si le navigateur propose d'enregistrer le mot de passe : **Jamais**, surtout sur la tablette et les téléphones des enfants.
-- Tablette et téléphones des parents (toi, Stéphanie) : compte `famille`. Une fois connecté, l'appareil ouvre `tablet.html` (la vue tablette) : les trois enfants, l'heure de chaque coche, la maison, les courses et les tâches ponctuelles. Sur un appareil connecté en `famille`, la page d'accueil `index.html` renvoie d'elle-même vers cette vue (`index.html?tout=1` affiche quand même la liste complète des pages).
+- Tablette et téléphones des parents (toi, Stéphanie) : compte `famille`. Une fois connecté, l'appareil ouvre `tablet.html` (la vue tablette) : les trois enfants, l'heure de chaque coche, la maison, les courses et les tâches ponctuelles. Sur un appareil connecté, la page d'accueil `index.html` renvoie d'elle-même vers la page de l'appareil : la vue tablette pour le compte `famille`, la journée de l'enfant pour son téléphone (`index.html?tout=1` affiche quand même la liste complète des pages, avec le lien « Connexion de cet appareil »).
 - Les coches faites sur un appareil avant sa connexion sont envoyées à la base au moment où il se connecte.
 
 ## La maison : lave-vaisselle, sèche-linge, étendage
@@ -185,7 +185,7 @@ Une liste partagée, par rayon, pour les parents ; les enfants peuvent y **ajout
   - **🛒 En magasin** ne montre que ce qui reste à prendre, rangé par rayon, en gros. Un appui sur une ligne la marque prise : elle disparaît et un bandeau « ↩ Annuler » reste 6 secondes. Le bouton « ✓ Ce que j'ai pris (n) · voir ou remettre », tout en haut de la liste, déplie les articles déjà pris ; un appui sur l'un d'eux le remet dans la liste (utile après une erreur, sans défiler).
   - Le « pris » est partagé : une ligne prise par un parent disparaît aussi chez l'autre, en direct tant que l'écran est allumé et le réseau bon. Jusqu'à 20 s d'écart sur un appareil qui ne garde pas la connexion en direct ; si la connexion tombe sans prévenir, jusqu'à 2 minutes sans mise à jour (le bandeau « Pas de réseau » vient ensuite).
   - Quand quelqu'un fait « + » sur une ligne déjà prise, elle revient dans « En magasin » avec **seulement ce qui manque** : 3 pris puis « + » = 1 à prendre (la vue n'écrit « ×… » qu'à partir de 2 ; la page des parents annonce « 3 déjà pris, il en reste 1 à prendre » quelques secondes, aussi quand on classe une proposition d'enfant sur une ligne prise). Les 3 déjà pris restent acquis.
-  - Ouvre la vue « En magasin » **avant d'entrer** si le réseau est mauvais et ne ferme pas l'application : une page déjà ouverte continue de marcher sans réseau (les « pris » partent au retour du réseau), mais une page qu'on rouvre sans réseau peut ne pas se charger.
+  - Sans réseau au magasin, l'app s'ouvre quand même (voir « Sans réseau » plus bas) : elle affiche la dernière liste reçue par le téléphone, et le bandeau « 📴 Pas de réseau · liste à jour à 10:42 » dit de quand elle date. Pour partir avec la toute dernière liste, ouvre-la une fois à la maison avant de partir. Les « pris » partent au retour du réseau, même si l'app a été fermée entre-temps.
   - La vue choisie est gardée sur chaque appareil. `courses.html?mode=magasin` ouvre directement « En magasin » (utile pour un raccourci sur l'écran d'accueil du téléphone).
   - Un double appui est ignoré (la ligne suivante qui prend la place sous le doigt n'est pas prise par erreur).
   - Le « pris » est une valeur de la base comme le reste : aucune règle supplémentaire.
@@ -202,7 +202,7 @@ Une liste partagée, par rayon, pour les parents ; les enfants peuvent y **ajout
 - Un enfant « mal intentionné » peut inonder la boîte de propositions (la base ne limite pas leur nombre). La page des parents n'en affiche que 50 à la fois et « Tout ignorer » (en haut) les vide d'un geste ; il ne peut rien casser d'autre (limites ci-dessus). Si ça arrive, c'est une conversation à avoir, pas un souci technique.
 - « Vider toute la liste à acheter » et « Tout ignorer » mis en file sans réseau ne sont pas rejoués s'ils attendent plus de 10 minutes (ils effaceraient ce que les autres ont ajouté entre-temps) : la liste réapparaît, il suffit de refaire le geste.
 - Les noms d'articles sont limités à 40 caractères ; le caractère `|` y est remplacé par une espace.
-- Sans réseau, la page déjà ouverte garde sa liste et les actions partent au retour du réseau. Une page qu'on recharge sans réseau peut ne pas se rouvrir.
+- Sans réseau, la page garde sa liste et les actions partent au retour du réseau, même si l'app est fermée puis rouverte entre-temps.
 - Pas de photos : le stockage de fichiers de Firebase est payant depuis février 2026.
 - Le compte de ta femme : même procédure que les autres (étape 4), avec le rôle `famille` dans `members` (étape 5).
 
@@ -221,6 +221,20 @@ Pour donner une tâche en plus à un ou plusieurs enfants, un jour précis (« r
 - Retirer une tâche que l'enfant a déjà cochée laisse sa coche dans la base (sans effet visible, comme les autres coches).
 - Si la règle `/extra` n'est pas publiée, la page reste sur « Chargement… » puis affiche « Impossible de charger les tâches » et refuse d'ajouter (« règle /extra pas publiée ») ; si la règle manque après coup, une tâche ajoutée disparaît au bout de quelques secondes avec un message : publie les règles (étape 6).
 - Une tâche ponctuelle n'apparaît que sur un appareil connecté (comme tout ce qui est partagé).
+
+## Sans réseau (au magasin)
+
+Chaque appareil garde une copie du site (`sw.js`) : sans réseau, l'app s'ouvre quand même, avec les dernières données reçues.
+
+- **Quand la copie est faite** : à la première ouverture avec réseau après la mise en ligne de cette version, toutes les pages d'un coup (pas seulement celle qu'on ouvre). Rien à faire de plus.
+- **Avec réseau, rien ne change** : les pages viennent du site, donc toujours la dernière version ; la copie se met à jour au passage.
+- **Réseau qui ne répond pas** (une barre au fond du magasin) : au bout de 4 s, la copie sert ; pendant les 30 s qui suivent, elle sert tout de suite.
+- **Les données** : la page montre ce que l'appareil a reçu en dernier (liste de courses, coches, tâches ponctuelles). Ce qu'on coche sans réseau reste sur l'appareil et part au retour du réseau ; le bandeau dit combien de changements attendent. Pour partir au magasin avec la dernière liste, ouvre-la une fois à la maison.
+- **Android** (téléphones, tablette) : Chrome, app installée ou simple raccourci. **iPhone/iPad** : l'icône d'écran d'accueil marche aussi. Un très vieil appareil qui ne sait pas garder de copie garde le comportement d'avant : la page déjà ouverte marche sans réseau, mais ne se rouvre pas sans.
+- Une page jamais ouverte sur l'appareil depuis cette version, sans réseau : « 📴 Pas de réseau : cette page n'est pas encore gardée sur cet appareil ».
+- Rien à régler dans Firebase pour ça (aucune règle).
+- **Fichier ajouté au site** : l'ajouter à la liste `FILES` de `sw.js`, sinon il n'est gardé qu'après sa première ouverture avec réseau.
+- Dépannage (copie à effacer) : Chrome > Paramètres > Paramètres des sites > `davidvgn.github.io` > Effacer les données. Ça déconnecte aussi l'appareil : il faudra le reconnecter.
 
 ## Au quotidien
 
