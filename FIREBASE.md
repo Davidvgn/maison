@@ -26,6 +26,7 @@ Qui peut faire quoi, avec les règles de `database.rules.json` :
 - n'importe quel autre compte, même créé par un inconnu avec la clé publique, n'a accès à **rien** : il n'est pas dans `members` ;
 - personne, même un compte autorisé, ne peut modifier `members` depuis le site ;
 - une coche ne peut contenir qu'une date et une heure (`2026-10-10 18:42`), à un emplacement de forme prévue ;
+- les réglages des parents (`/config` : sport et tâches de chaque enfant, journées sans écran) sont lisibles par tous les comptes autorisés (les pages des enfants en ont besoin), écrits par le compte `famille` seulement ; l'argent de poche et les bilans de la semaine (`/bilan`) ne sont lisibles et modifiables que par le compte `famille` ;
 - l'état de la maison (lave-vaisselle, sèche-linge, étendage) est lisible par les comptes autorisés ; seuls les parents peuvent lancer une machine ; un enfant ne peut que **valider l'étape en cours** (la base n'accepte que la valeur du déclencheur actuel : impossible d'écrire une date truquée, de rouvrir une étape ancienne, ou de valider pour un frère ou une sœur) et jamais l'effacer. Un enfant peut en revanche fermer une étape partagée (ex. « vider le lave-vaisselle ») pour tout le monde, ce qui est voulu : le premier qui le fait.
 
 ## Mise en place (une fois, environ 20 minutes, depuis un ordinateur)
@@ -119,6 +120,17 @@ Vérifie-les avec le **Rules Playground** (bouton dans l'éditeur de règles, «
 | lecture | `/extra` | non authentifié | | ❌ refusé |
 | lecture | `/shop` | UID de Liam | | ✅ autorisé |
 | lecture | `/shop` | non authentifié | | ❌ refusé |
+| écriture | `/config/ecran/20261115liam` | UID famille | `"dispute à table"` | ✅ autorisé |
+| écriture | `/config/ecran/20261115liam` | UID de Liam | `"dispute à table"` | ❌ refusé |
+| écriture | `/config/ecran/2026-11-15liam` | UID famille | `"dispute à table"` | ❌ refusé |
+| écriture | `/config/liam/sport` | UID famille | `"{\"reps\":4}"` | ✅ autorisé |
+| écriture | `/config/liam/sport` | UID de Liam | `"{\"reps\":1}"` | ❌ refusé |
+| écriture | `/config/liam/autre` | UID famille | `"x"` | ❌ refusé |
+| lecture | `/config` | UID de Liam | | ✅ autorisé |
+| écriture | `/bilan/argent/liam` | UID famille | `"8|semaine"` | ✅ autorisé |
+| écriture | `/bilan/argent/liam` | UID famille | `"huit euros"` | ❌ refusé |
+| lecture | `/bilan` | UID famille | | ✅ autorisé |
+| lecture | `/bilan` | UID de Liam | | ❌ refusé |
 
 ### 7. Récupérer la clé API web
 **⚙️ Paramètres du projet > Général > Vos applications > icône Web `</>`** > surnom `maison` (ne coche pas Firebase Hosting) > **Enregistrer**.
@@ -221,6 +233,22 @@ Pour donner une tâche en plus à un ou plusieurs enfants, un jour précis (« r
 - Retirer une tâche que l'enfant a déjà cochée laisse sa coche dans la base (sans effet visible, comme les autres coches).
 - Si la règle `/extra` n'est pas publiée, la page reste sur « Chargement… » puis affiche « Impossible de charger les tâches » et refuse d'ajouter (« règle /extra pas publiée ») ; si la règle manque après coup, une tâche ajoutée disparaît au bout de quelques secondes avec un message : publie les règles (étape 6).
 - Une tâche ponctuelle n'apparaît que sur un appareil connecté (comme tout ce qui est partagé).
+
+## Les réglages (parents)
+
+Pour changer le programme des enfants sans mise à jour du site : `reglages.html` (tuile « ⚙️ Réglages » sur la page tablette), compte `famille` seulement.
+
+- **📵 Journée sans écran** : un ou plusieurs jours (aujourd'hui, demain, samedi, dimanche, ou un autre jour), un ou plusieurs enfants, un motif facultatif. Ce jour-là, le feu de l'enfant reste rouge toute la journée (« 📵 Pas d'écran aujourd'hui · Décision des parents : motif »), même si toutes ses tâches sont faites, sur son téléphone comme sur la tablette. ✕ (deux appuis) rend les écrans. Les jours passés depuis plus de 15 jours sont effacés quand la page s'ouvre.
+- **💰 Argent de poche** : un montant par enfant, par semaine ou par mois. Il sert au bilan de la semaine (voir plus bas).
+- **Pour chaque enfant** (choix « Réglages de : Jérémy / Liam / Nina ») :
+  - **🏋️ Sport** : tours, répétitions, planches (nombre, durée, pause), jumping jacks (séries, nombre, pause), matériel et remarque de chaque exercice, jours où le sport est obligatoire (les autres jours, il est facultatif). La page sport de l'enfant, ouverte, se recharge d'elle-même (sauf pendant un chrono).
+  - **📋 Ses tâches** (celles qui lui sont propres) : ajouter, modifier (libellé, précision, emoji, moment de la journée, jours, jours d'école seulement, une fois le week-end, facultative), retirer. Une tâche renommée garde ses coches ; changée de moment de la journée, c'est une nouvelle tâche pour la base (la coche du jour repart à zéro). Une tâche ajoutée ne compte dans le bilan qu'à partir du jour de son ajout.
+  - **🙈 Tâches communes** (les mêmes pour les trois : faire mon lit, douche…) : elles ne se modifient pas ici, on peut seulement les masquer pour un enfant (elles ne s'affichent plus et ne comptent plus dans le bilan), puis les remettre.
+- « Revenir au réglage de départ » / « Revenir aux tâches de départ » (deux appuis) efface le réglage de l'enfant : `children.js` refait foi.
+- **À savoir pour faire évoluer le site** : `children.js` donne les valeurs de départ. Dès qu'un réglage est enregistré pour un enfant (son sport, ou ses tâches), c'est la base qui fait foi pour lui : modifier ensuite son sport ou ses tâches dans `children.js` ne change plus rien, il faut passer par la page des réglages (ou « Revenir au réglage de départ »).
+- Données : `/config/<enfant>/sport`, `/config/<enfant>/taches`, `/config/<enfant>/cachees` (texte JSON, format décrit en tête de `chores-core.js`) ; `/config/ecran/<AAAAMMJJ><enfant>` = motif ; `/bilan/argent/<enfant>` = `"10|semaine"` ou `"40|mois"`. Les réglages sont lisibles par tous les comptes connectés (les pages des enfants en ont besoin, motif d'une journée sans écran compris) : n'y écris rien que les enfants ne doivent pas voir.
+- Règles à publier (étape 6) avant de mettre cette version en ligne : sinon la page affiche « Impossible de charger les réglages » et un réglage enregistré disparaît au bout de quelques secondes.
+- Ne se règle pas ici (il faut une mise à jour du site) : les tâches communes elles-mêmes, les règles de la maison, les heures (19 h, coucher), les rayons des courses.
 
 ## Sans réseau (au magasin)
 

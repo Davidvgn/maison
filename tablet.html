@@ -171,7 +171,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       var tasks=C.visibleTasks(k, cfg, now, tomorrow);
       function done(t){ return C.isDone(k,t,now); }
       var gateLeft=tasks.filter(function(t){return t.gate && !done(t);}).length;
-      return {cfg:cfg, tasks:tasks, done:done, st:status(h,gateLeft), ds:C.dayState(now,cfg)};
+      return {cfg:cfg, tasks:tasks, done:done, st:status(h,gateLeft,C.screenBan(k,now)), ds:C.dayState(now,cfg)};
     }
 
     function renderHome(now, tomorrow, h){
@@ -314,6 +314,13 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       xo.onclick=function(){ location.href="ponctuel.html?back=tablet.html"; };
       xr.appendChild(xo); xt.appendChild(xr);
       wrap.appendChild(xt);
+      var rg=el("div","tile");
+      var rn=el("div","tn"); rn.textContent="⚙️ Réglages"; rg.appendChild(rn);
+      var rs=el("div","ts"); rs.textContent="Journée sans écran, sport, tâches de chaque enfant, argent de poche"; rg.appendChild(rs);
+      var rr=el("div","tb"), ro=el("button","go"); ro.type="button"; ro.textContent="Ouvrir";
+      ro.onclick=function(){ location.href="reglages.html?back=tablet.html"; };
+      rr.appendChild(ro); rg.appendChild(rr);
+      wrap.appendChild(rg);
       box.appendChild(wrap);
     }
 
@@ -349,7 +356,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
 
     // On ne redessine les listes que si ce qu'elles montrent a changé (redessiner sous le doigt fait perdre le toucher)
     function phase(now){ var h=now.getHours()+now.getMinutes()/60; return h>=19?"off":(h>=18?"m"+Math.round((19-h)*60):"day"); }
-    function viewKey(now){ return signature()+"#"+phase(now)+"#"+(window.House?window.House.sig():"")+(current?"":"#home"); }
+    function viewKey(now){ return signature()+"#"+phase(now)+"#"+(window.House?window.House.sig():"")+"#"+C.confSig()+(current?"":"#home"); }
     function signature(){
       var now=C.now(), tm=C.addDays(now,1), out=[current||""];
       KIDS.forEach(function(k){

@@ -73,6 +73,38 @@
         }
       }
     },
+    "config": {
+      ".read": "auth != null && root.child('members').child(auth.uid).val().matches(/^(jeremy|liam|nina|famille)$/)",
+      "ecran": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+        "$id": {
+          ".validate": "$id.matches(/^\\d\\d\\d\\d\\d\\d\\d\\d(jeremy|liam|nina)$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 60 && newData.val().matches(/^[^|<>]+$/)"
+        }
+      },
+      "$kid": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+        ".validate": "$kid.matches(/^(jeremy|liam|nina)$/)",
+        "$field": {
+          ".validate": "$field.matches(/^(sport|taches|cachees)$/) && newData.isString() && newData.val().length <= 8000"
+        }
+      }
+    },
+    "bilan": {
+      ".read": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+      "argent": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+        "$kid": {
+          ".validate": "$kid.matches(/^(jeremy|liam|nina)$/) && newData.isString() && newData.val().length <= 20 && newData.val().matches(/^\\d+(\\.\\d\\d?)?\\|(semaine|mois)$/)"
+        }
+      },
+      "$week": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === 'famille'",
+        ".validate": "$week.matches(/^\\d\\d\\d\\d-W\\d\\d?$/)",
+        "$kid": {
+          ".validate": "$kid.matches(/^(jeremy|liam|nina)$/) && newData.isString() && newData.val().length <= 6000"
+        }
+      }
+    },
     "shop": {
       ".read": "auth != null && root.child('members').child(auth.uid).val().matches(/^(jeremy|liam|nina|famille)$/)",
       "items": {

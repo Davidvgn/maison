@@ -17,6 +17,10 @@
              liste de courses partagée (voir shop.js)
    Ponctuel: /extra/<jour>/<enfant>_<id> = "1|libellé" (1 = à faire avant l'écran, 0 = facultatif) :
              tâche donnée par les parents pour un jour précis (voir ponctuel.js, chores-core.js)
+   Réglages: /config/<groupe>/<id> = texte : réglages des parents, lisibles par tous les comptes
+             (sport et tâches de chaque enfant, journées sans écran : voir reglages.js, chores-core.js)
+   Bilan   : /bilan/<groupe>/<id> = texte : argent de poche et bilans de la semaine, parents seulement
+             (voir bilan.js)
    Droits  : /members/<uid> = "jeremy" | "liam" | "nina" | "famille"
              (écrit à la main dans la console Firebase, jamais par l'appli)
    ================================================================ */
@@ -223,8 +227,8 @@
 
   // ---- Coches reçues de la base : tree[période][enfant][tâche] = valeur ----
   var tree = {}, periods = [], watchedKids = [], streams = [], listeners = [];
-  // Racines annexes, hors coches du jour : une racine par espace partagé (maison, courses)
-  var AUX = {house: 1, shop: 1, extra: 1};
+  // Racines annexes, hors coches du jour : une racine par espace partagé (maison, courses, tâches ponctuelles, réglages, bilan)
+  var AUX = {house: 1, shop: 1, extra: 1, config: 1, bilan: 1};
   function isAux(r){ return AUX.hasOwnProperty(r); }
   var knownRoots = {};           // racine annexe déjà reçue au moins une fois (ou lue dans le cache)
   var extraRoots = [];           // racines annexes demandées par la page (ex. ["shop"])
@@ -316,6 +320,15 @@
   function clearExtra(day){
     if(!signedIn()) return;
     enqueue("extra/" + day, null);
+  }
+  // Réglages (/config) et bilan (/bilan) : réservés aux parents par les droits de la base
+  function setConfig(group, id, v){
+    if(!signedIn()) return;
+    enqueue("config/" + group + "/" + id, v);
+  }
+  function setBilan(group, id, v){
+    if(!signedIn()) return;
+    enqueue("bilan/" + group + "/" + id, v);
   }
   // Noms des groupes d'une racine annexe (ex. les jours de /extra), y compris ce que cet appareil vient d'écrire
   function groups(root){
@@ -409,7 +422,7 @@
       if(inflight !== op) return;
       if(err){ inflight = null; if(err !== "out") scheduleRetry(); notify(); return; }
       var del = op.v == null;
-      var root = /^(house|shop|extra)\//.test(op.p) ? "/" : "/done/";
+      var root = isAux(op.p.split("/")[0]) ? "/" : "/done/";
       var url = DB + root + op.p + ".json?" + (del ? "" : "print=silent&") + "auth=" + encodeURIComponent(tok);
       req(del ? "DELETE" : "PUT", url, del ? null : JSON.stringify(op.v), "application/json", 15000, function(st){
         if(inflight !== op) return;
@@ -751,6 +764,8 @@
     clearShop: clearShop,
     setExtra: setExtra,
     clearExtra: clearExtra,
+    setConfig: setConfig,
+    setBilan: setBilan,
     getGroup: getGroup,
     groups: groups,
     houseKnown: function(){ return !!knownRoots.house; },

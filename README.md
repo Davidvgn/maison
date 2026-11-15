@@ -4,7 +4,7 @@ Les pages de la maison : la journée de chaque enfant (Jérémy, Liam, Nina), la
 
 - Site : https://davidvgn.github.io/maison/
 - Coches partagées entre les téléphones et la tablette grâce à Firebase : mise en place et sécurité dans [FIREBASE.md](FIREBASE.md).
-- Réglages des enfants (tâches, jours, sport) : `children.js`. Liste des tâches et calendrier : `chores-core.js`.
+- Réglages des enfants (tâches, jours, sport) : `children.js` donne les valeurs de départ ; les parents les changent sans mise à jour du site dans `reglages.html` (journée sans écran, argent de poche, sport, tâches propres à chaque enfant, tâches communes masquées), rangés dans la base sous `/config`. Liste des tâches et calendrier : `chores-core.js`.
 - Code en JavaScript ancien (ES5) pour tourner sur n'importe quel navigateur, même vieux (tablette de la cuisine : Android).
 - L'état de la maison (lave-vaisselle, sèche-linge, étendage) est dans `house.js`.
 - Les tâches ponctuelles données par les parents (un jour précis, un ou plusieurs enfants) : `ponctuel.html` ; elles s'affichent via `chores-core.js` (`extraTasks`).

@@ -128,26 +128,132 @@
   // Jours de repos (mercredi, samedi, dimanche) : « Avant 19 h » ne conditionne pas les écrans
   function isRestDay(d){ var w=d.getDay(); return w===3||w===0||w===6; }
 
+  // Texte sans balises : les libellés donnés par les parents sont affichés tels quels dans les pages
+  function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+  // ---- Réglages des parents (page reglages.html, rangés dans la base sous /config) ----
+  // /config/<enfant>/sport   = JSON {rounds, reps, plankSets, plankSec, plankPause, jjSets, jjReps, jjPause,
+  //                            w:{abdos, biceps, squats, epaules} (matériel), n:{…} (remarques), days:[3,0] (jours où le sport est obligatoire)}
+  // /config/<enfant>/taches  = JSON [{k, b, e, l, n, d, s, we, o, c}] : SES tâches à lui. Remplacent morningExtra, afterSchoolExtra,
+  //                            sportExtra et eveningExtra de children.js. k = clé de la coche (ne change pas si le libellé change),
+  //                            b = bloc, e = emoji, l = libellé, n = précision, d = jours (0 = dimanche ; absent = tous les jours),
+  //                            s = jours d'école seulement, we = 1 fois le week-end, o = facultative, c = jour d'ajout (AAAA-MM-JJ)
+  // /config/<enfant>/cachees = JSON ["matin_Eteindremaveilleuse", …] : tâches communes masquées pour cet enfant
+  // /config/ecran/<AAAAMMJJ><enfant> = "motif" : journée sans écran décidée par les parents
+  // Sans réglage enregistré (ou appareil pas connecté), children.js fait foi.
+  var SPORT_NUM = {rounds:[1,20], reps:[1,50], plankSets:[1,10], plankSec:[3,600], plankPause:[0,300], jjSets:[1,10], jjReps:[1,100], jjPause:[0,600]};
+  var EXOS = ["abdos","biceps","squats","epaules"];
+  var OWN_BLOCKS = ["matin","rentrant","apprendre","menage","sport","avant19","soir"];
+  var NO_BAN = "Décision des parents";
+  var parsedConf = {};
+  function parseConf(s){
+    if(typeof s!=="string" || !s) return null;
+    if(parsedConf.hasOwnProperty(s)) return parsedConf[s];
+    var v=null; try{ v=JSON.parse(s); }catch(e){}
+    parsedConf[s]=v;
+    return v;
+  }
+  function confGroup(name){ return (window.Sync && window.Sync.enabled) ? window.Sync.getGroup("config", name) : {}; }
+  function intIn(v, r){ var n=parseInt(v,10); return (isNaN(n) || n<r[0] || n>r[1]) ? null : n; }
+  function dayList(v){
+    if(!(v instanceof Array)) return null;
+    var out=[], i, n;
+    for(i=0;i<v.length;i++){ n=parseInt(v[i],10); if(n>=0 && n<=6 && out.indexOf(n)===-1) out.push(n); }
+    return out;
+  }
+  function confText(v, max){ return typeof v==="string" ? v.replace(/[<>|\r\n\t]+/g," ").replace(/^\s+|\s+$/g,"").slice(0,max) : ""; }
+  // Clé de coche d'une tâche : le libellé sans accents ni signes (la même que les tâches de children.js depuis toujours)
+  function taskKey(label){ return String(label).replace(/[^a-zA-Z0-9]/g,"").slice(0,40); }
+
+  // Les tâches propres à l'enfant écrites dans children.js, au format des réglages
+  function defaultOwn(cfg){
+    var out=[];
+    [["morningExtra","matin"],["afterSchoolExtra","rentrant"],["sportExtra","sport"],["eveningExtra","soir"]].forEach(function(p){
+      (cfg[p[0]]||[]).forEach(function(x){
+        out.push({k:taskKey(x.label), b:p[1], e:x.emoji||"", l:x.label, n:x.note||"", d:x.days?x.days.slice():null,
+                  s:!!x.schoolOnly, we:!!(x.weekendOnly || x.scope==="weekend"), o:!!x.optional, c:""});
+      });
+    });
+    return out;
+  }
+  function cleanOwn(list){
+    var out=[];
+    list.forEach(function(x){
+      if(!x || typeof x!=="object") return;
+      var l=confText(x.l,80);
+      if(!l) return;
+      out.push({k:/^[A-Za-z0-9]{1,40}$/.test(x.k||"")?x.k:taskKey(l), b:OWN_BLOCKS.indexOf(x.b)!==-1?x.b:"soir",
+                e:confText(x.e,8), l:l, n:confText(x.n,120), d:dayList(x.d), s:!!x.s, we:!!x.we, o:!!x.o,
+                c:/^\d\d\d\d-\d\d-\d\d$/.test(x.c||"")?x.c:""});
+    });
+    return out;
+  }
+  // Réglages effectifs d'un enfant : children.js, puis par-dessus ce que les parents ont réglé dans la base
+  function kidCfg(cfg){
+    if(!cfg || !cfg.key || cfg.merged) return cfg;
+    var g=confGroup(cfg.key), sp=parseConf(g.sport), own=parseConf(g.taches), hid=parseConf(g.cachees);
+    var out={}, k, s={}, w={}, n={}, base=cfg.sport||{}, bw=cfg.sportWeights||{}, bn=cfg.sportNotes||{}, days=[3,0], v, dd;
+    for(k in cfg){ if(cfg.hasOwnProperty(k)) out[k]=cfg[k]; }
+    for(k in base){ if(base.hasOwnProperty(k)) s[k]=base[k]; }
+    EXOS.forEach(function(x){ w[x]=bw[x]||""; n[x]=bn[x]||""; });
+    if(sp && typeof sp==="object"){
+      for(k in SPORT_NUM){ if(SPORT_NUM.hasOwnProperty(k) && sp.hasOwnProperty(k)){ v=intIn(sp[k],SPORT_NUM[k]); if(v!==null) s[k]=v; } }
+      if(sp.w && typeof sp.w==="object") EXOS.forEach(function(x){ if(typeof sp.w[x]==="string") w[x]=confText(sp.w[x],40); });
+      if(sp.n && typeof sp.n==="object") EXOS.forEach(function(x){ if(typeof sp.n[x]==="string") n[x]=confText(sp.n[x],120); });
+      dd=dayList(sp.days); if(dd) days=dd;
+    }
+    out.sport=s; out.sportWeights=w; out.sportNotes=n; out.sportDays=days;
+    out.ownFromConf=(own instanceof Array);
+    out.own=out.ownFromConf?cleanOwn(own):defaultOwn(cfg);
+    out.hidden=(hid instanceof Array)?hid.filter(function(x){ return typeof x==="string"; }):[];
+    out.merged=true;
+    return out;
+  }
+  // Empreinte des réglages (pour redessiner une page quand les parents en changent un)
+  function confSig(){
+    var out=[], kids=["jeremy","liam","nina"], i, g, ban=confGroup("ecran"), k, keys=[];
+    for(i=0;i<kids.length;i++){ g=confGroup(kids[i]); out.push((g.sport||"")+"#"+(g.taches||"")+"#"+(g.cachees||"")); }
+    for(k in ban){ if(ban.hasOwnProperty(k)) keys.push(k+"="+ban[k]); }
+    keys.sort();
+    return out.join("|")+"|"+keys.join(";");
+  }
+  // Journée sans écran décidée par les parents : le motif (texte, éventuellement vide), ou null
+  function banKey(d, kid){ return ymd(d).replace(/-/g,"")+kid; }
+  function screenBan(kid, d){
+    var g=confGroup("ecran"), k=banKey(d,kid);
+    if(!g.hasOwnProperty(k)) return null;
+    var m=String(g[k]||"");
+    return m===NO_BAN ? "" : m;
+  }
+
   // ---- Construction des tâches du jour ----
-  function buildTasks(cfg, today, tomorrow){
-    var dow=today.getDay();
+  // opts.noOwn : sans les tâches propres à l'enfant ; opts.keepHidden : garde les tâches communes masquées (marquées hidden)
+  function buildTasks(cfg, today, tomorrow, opts){
+    cfg=kidCfg(cfg);
+    opts=opts||{};
+    var dow=today.getDay(), td=ymd(today);
     var st=dayState(today,cfg), stm=dayState(tomorrow,cfg);
     var school=st.school, schoolT=stm.school;
     var isWed=(dow===3), isWeekend=(dow===0||dow===6);
     var restDay=isRestDay(today);   // jours de repos : « Avant 19 h » ne conditionne pas les écrans
     var hairDays=cfg.hairDays||[3,0];
+    var own=opts.noOwn?[]:(cfg.own||[]), safe=!!cfg.ownFromConf;
     var t=[];
 
-    function visExtra(x){
-      if(x.days && x.days.indexOf(dow)===-1) return false;
-      if(x.schoolOnly && !school) return false;
-      if((x.weekendOnly || x.scope==="weekend") && !isWeekend) return false;   // scope "weekend" = 1 fois samedi OU dimanche
+    function visOwn(x){
+      if(x.c && td<x.c) return false;                    // ajoutée après ce jour-là (bilan d'une semaine passée)
+      if(x.d && x.d.indexOf(dow)===-1) return false;
+      if(x.s && !school) return false;
+      if(x.we && !isWeekend) return false;               // « 1 fois le week-end » = samedi OU dimanche
       return true;
     }
-    function pushExtras(arr, block){
-      (arr||[]).forEach(function(x){
-        if(!visExtra(x)) return;
-        t.push({block:block, emoji:x.emoji, label:x.label, note:x.note, scope:x.scope||"daily"});
+    // Ses tâches à lui (réglages des parents, sinon children.js), à leur place dans le bloc
+    function pushOwn(block){
+      own.forEach(function(x){
+        if(x.b!==block || !visOwn(x)) return;
+        t.push({block:block, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
+                note:x.n?(safe?esc(x.n):x.n):undefined, scope:x.we?"weekend":"daily", optional:!!x.o,
+                key:x.k, raw:x.l, own:true});
       });
     }
 
@@ -155,7 +261,7 @@
     if(cfg.veilleuse!==false) t.push({block:"matin", emoji:"💡", label:"Éteindre ma veilleuse"});
     t.push({block:"matin", emoji:"🚻", label:"Aller aux toilettes"});
     t.push({block:"matin", emoji:"🛏️", label:"Faire mon lit"});
-    pushExtras(cfg.morningExtra, "matin");
+    pushOwn("matin");
     t.push({block:"matin", emoji:"🧼", label:"Faire ma toilette", note: cfg.toiletteNote || "Me laver les mains et le visage + mettre du déo"});
     t.push({block:"matin", emoji:"👕", label:"M'habiller"});
     t.push({block:"matin", emoji:"🥣", label:"Préparer mon petit-déj"});
@@ -169,7 +275,7 @@
     // EN RENTRANT (jours d'école)
     if(school){
       t.push({block:"rentrant", emoji:"📚", label:"Faire mes devoirs"});
-      pushExtras(cfg.afterSchoolExtra, "rentrant");
+      pushOwn("rentrant");
     }
 
     // APPRENDRE ET LIRE (tous les jours) — le week-end, révisions + dictée avec Papa
@@ -181,6 +287,7 @@
       t.push({block:"apprendre", emoji:"📖", label:"Réviser ma poésie (ou, s'il n'y en a pas, une de mes leçons)", note:"Poésie : je relis ce que je sais + j'apprends au moins 2 lignes de plus"});
     }
     t.push({block:"apprendre", emoji:"📚", label:"Lire au moins une page de mon livre"});
+    pushOwn("apprendre");
 
     // MÉNAGE CHAMBRE : mercredi + 1 fois le week-end
     if(isWed){
@@ -198,16 +305,17 @@
       if(cfg.managedBy) t.push({block:"menage", emoji:"💬", label:"Écouter le retour de "+cfg.managedBy.name+" sur ma fenêtre", note:"Il est mon manager : je corrige ce qu'il me montre", scope:"weekend"});
       if(cfg.manages) t.push({block:"menage", emoji:"🧑‍🏫", label:"Vérifier la fenêtre de "+cfg.manages.name+" (je suis son manager)", note:"Après que "+cfg.manages.name+" a fini : je contrôle, puis je lui fais mon retour", scope:"weekend", href:"guide.html?g=verif&kid="+cfg.key+"&of="+cfg.manages.key, linkLabel:"▶ Voir quoi vérifier"});
     }
+    pushOwn("menage");
 
     // SPORT : circuit du jour (ouvre la page d'exercices de l'enfant)
     var sp=cfg.sport||{};
-    var sportMust=(dow===3||dow===0);   // obligatoire : mercredi et dimanche
+    var sportMust=(cfg.sportDays||[3,0]).indexOf(dow)!==-1;   // obligatoire : mercredi et dimanche, sauf réglage des parents
     t.push({block:"sport", emoji:"🏋️", label:"Mon circuit sport du jour",
       note:(sp.rounds||5)+" tours × "+(sp.reps||10)+" de chaque exercice · planche "+(sp.plankSets||3)+" × "+(sp.plankSec||45)+" s · "+(sp.jjSets||3)+" × "+(sp.jjReps||10)+" jumping jacks"+(sportMust?"":" · si j'en ai envie"),
       optional:!sportMust,
       href:"sport.html?kid="+cfg.key, linkLabel:"▶ Voir les exercices"});
     if(isWeekend) t.push({block:"sport", emoji:"🏃", label:"Bouger dehors en plus", note:"Bouger pour de vrai (vélo, foot, balade active...) · si j'en ai envie", optional:true});
-    pushExtras(cfg.sportExtra, "sport");
+    pushOwn("sport");
 
     // AVANT 19 H : douche (+ cheveux), entre 18 h et 19 h
     if(cfg.showerLead) t.push({block:"avant19", emoji:"📋", label:"Choisir l'ordre de passage à la douche", note:"Je décide qui passe en premier, en deuxième et en troisième"});
@@ -226,9 +334,10 @@
     if(!houseLive(cfg.key)) t.push({block:"avant19", emoji:"🍽️", label:"Vider le lave-vaisselle", note:"D'abord je vérifie qu'il est propre. Si je ne sais pas, j'envoie un SMS pour demander si je dois le faire."});
 
     t.push({block:"avant19", emoji:"👟", label:"Je vérifie que mes chaussures sont bien rangées dans le meuble à chaussures"});
+    pushOwn("avant19");
 
     // LE SOIR (tous les jours) — cuisine/tâches d'abord, puis coucher
-    pushExtras(cfg.eveningExtra, "soir");
+    pushOwn("soir");
     t.push({block:"soir", emoji:"✨", label:"Ranger ma chambre"});
     t.push({block:"soir", emoji:"⏱️", label:"Me brosser les dents en grand", note:"3 min à la main + 2 min à la brosse électrique", href:"guide.html?g=dents_soir&kid="+cfg.key, linkLabel:"▶ Lancer le chrono 3 + 2 min"});
     t.push({block:"soir", emoji:"🫧", label:"Faire mon bain de bouche", note:"Après le brossage"});
@@ -238,16 +347,18 @@
     if(schoolT) t.push({block:"soir", emoji:"🎒", label:"Préparer mon sac pour demain"});
     t.push({block:"soir", emoji:"🚻", label:"Aller aux toilettes avant de me coucher"});
 
-    // Identifiant stable : bloc + libellé (le même samedi et dimanche, sur tous les appareils)
-    var seen={};
+    // Identifiant stable : bloc + libellé (le même samedi et dimanche, sur tous les appareils) ;
+    // pour ses tâches à lui, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche)
+    var seen={}, hidden=cfg.hidden||[];
     t.forEach(function(task){
       task.scope=task.scope||"daily";
       task.gate=!!blockInfo(task.block).gate && !task.optional && !(restDay && task.block==="avant19");
-      var id=task.block+"_"+task.label.replace(/[^a-zA-Z0-9]/g,"").slice(0,40);
+      var id=task.block+"_"+(task.key!=null?task.key:taskKey(task.label));
       seen[id]=(seen[id]||0)+1;
       task.id=seen[id]>1?id+"_"+seen[id]:id;
+      if(!task.own && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant
     });
-    return t;
+    return opts.keepHidden ? t : t.filter(function(task){ return !task.hidden; });
   }
 
   // ---- Mémorisation des coches ----
@@ -281,9 +392,6 @@
     var val=v?stamp(today):null;
     try{ if(val) localStorage.setItem(storageKey(child,task,today),val); else localStorage.removeItem(storageKey(child,task,today)); }catch(e){}
   }
-
-  // Texte sans balises : les libellés donnés par les parents sont affichés tels quels dans les pages
-  function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
   // Tâches ponctuelles du jour pour cet enfant : /extra/<jour>/<enfant>_<id> = "1|libellé" (1 = avant l'écran, 0 = facultative).
   // La coche est une coche ordinaire (/done/<jour>/<enfant>/ponctuel_<id>) : mêmes règles, même affichage.
@@ -327,7 +435,7 @@
       window.Sync.watch(ps, kids, function(){
         if(!uploaded && window.Sync.ready()){ uploaded=true; uploadLocal(ps, kids); }
         if(onChange) onChange();
-      }, ["extra"]);
+      }, ["extra", "config"]);   // tâches ponctuelles, réglages des parents (sport, ses tâches, journée sans écran)
     }
     if(!test) pruneLocal(ps);   // mode test : on ne fait pas le ménage du vrai jour
   }
@@ -505,8 +613,10 @@
   }
 
   // ---- Feu écran + bandeau horaire (communs tablette et téléphone) ----
-  function screenStatus(h, gateLeft){
+  // ban : journée sans écran décidée par les parents (motif, éventuellement vide), null sinon : elle l'emporte sur les tâches faites
+  function screenStatus(h, gateLeft, ban){
     if(h>=19) return {k:"off", t:"📵 Plus d'écran", s:"Il est 19 h passées"+(gateLeft>0?" — il restait "+gateLeft+" tâche"+(gateLeft>1?"s":""):"")};
+    if(ban!=null) return {k:"red", t:"📵 Pas d'écran aujourd'hui", s:NO_BAN+(ban?" : "+esc(ban):"")+(gateLeft>0?" · encore "+gateLeft+" tâche"+(gateLeft>1?"s":"")+" à faire":"")};
     if(gateLeft>0){
       var s="Encore "+gateLeft+" tâche"+(gateLeft>1?"s":"")+" à faire";
       if(h>=18) s+=" — fin à 19 h (encore "+Math.round((19-h)*60)+" min)";
@@ -543,6 +653,10 @@
     getJSON:getJSON, refreshVac:refreshVac,
     loadWeather:loadWeather, renderWeather:renderWeather,
     screenStatus:screenStatus, timeBanner:timeBanner,
-    linkTo:linkTo, dateParams:dateParams, qs:qs, storageKey:storageKey
+    linkTo:linkTo, dateParams:dateParams, qs:qs, storageKey:storageKey,
+    // réglages des parents (reglages.js, sport.js, bilan.js)
+    kidCfg:kidCfg, defaultOwn:defaultOwn, taskKey:taskKey, confSig:confSig, screenBan:screenBan, banKey:banKey,
+    esc:esc, extraTasks:extraTasks, periodKey:periodKey, weekendKey:weekendKey,
+    SPORT_NUM:SPORT_NUM, EXOS:EXOS, OWN_BLOCKS:OWN_BLOCKS, NO_BAN:NO_BAN
   };
 })();

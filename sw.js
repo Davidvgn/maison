@@ -16,10 +16,10 @@
 var CACHE = "maison-1";
 var FILES = [
   "index.html", "tablet.html", "jeremy.html", "liam.html", "nina.html",
-  "courses.html", "liste.html", "ponctuel.html", "sport.html", "guide.html", "connexion.html",
+  "courses.html", "liste.html", "ponctuel.html", "sport.html", "guide.html", "connexion.html", "reglages.html",
   "children.js", "firebase-config.js", "sync.js", "chores-core.js", "chores.js", "house.js",
-  "shop.js", "courses.js", "liste.js", "ponctuel.js", "sport.js", "guide.js",
-  "chores.css", "shop.css", "ponctuel.css",
+  "shop.js", "courses.js", "liste.js", "ponctuel.js", "sport.js", "guide.js", "reglages.js",
+  "chores.css", "shop.css", "ponctuel.css", "parents.css",
   "manifest.webmanifest", "icone-180.png", "icone-192.png", "icone-512.png", "icone-maskable-512.png"
 ];
 var WAIT = 4000;        // le réseau a 4 s pour répondre, ensuite la copie sert

@@ -1,14 +1,25 @@
 /* ================================================================
    Page "Mon sport" : circuit du jour, illustré, adapté à chaque enfant.
-   Réglages dans children.js (champ "sport"). JavaScript ancien (ES5).
+   Réglages : children.js (champ "sport"), modifiables par les parents
+   dans la page Réglages (base, /config/<enfant>/sport). JavaScript ancien (ES5).
    ================================================================ */
 (function(){
   "use strict";
 
-  var C=window.Chores;
+  var C=window.Chores, S=window.Sync;
   var kid=(C.qs("kid")||"");
-  var cfg=window.CHILDREN[kid];
-  if(!cfg){ document.getElementById("steps").innerHTML="<p>Enfant inconnu.</p>"; return; }
+  if(!window.CHILDREN[kid]){ document.getElementById("steps").innerHTML="<p>Enfant inconnu.</p>"; return; }
+  // Réglages des parents : la copie gardée sur l'appareil tout de suite, puis la base en direct
+  var sportSig="";
+  function sportOf(c){ return JSON.stringify([c.sport, c.sportWeights, c.sportNotes]); }
+  if(S && S.enabled && S.account() && !C.qs("date")){
+    S.watch([], [], function(){
+      // les parents viennent de changer le sport : on recharge la page, sauf pendant un chrono
+      if(sportSig && sportOf(C.kidCfg(window.CHILDREN[kid]))!==sportSig && !tick) location.reload();
+    }, ["config"]);
+  }
+  var cfg=C.kidCfg(window.CHILDREN[kid]);
+  sportSig=sportOf(cfg);
   var sp=cfg.sport||{};
   var today=C.now();
   var DAY=C.dateKey(today);
@@ -84,17 +95,18 @@
     return h+'</div>';
   }
   var DESC={abdos:"Allongé sur les coudes, je lève les jambes tendues", epaules:"Bras tendus, je les lève sur les côtés jusqu'à hauteur des épaules"};
-  var WT=sp.sportWeights||cfg.sportWeights||{}, WN=cfg.sportNotes||{};
+  var WT=cfg.sportWeights||{}, WN=cfg.sportNotes||{};
   function exo(name,k,nb){
     var w=WT[k]||"";
     return '<div class="exo"><div class="in">'+frames(k,w)+'<div class="nm">'+name+'</div><div class="nb">'+nb+'</div>'+
-      (DESC[k]?'<div class="wn">'+DESC[k]+'</div>':'')+(w?'<div class="wt">🏋️ '+w+'</div>':(DESC[k]?'':'<div class="wt">Sans poids</div>'))+(WN[k]?'<div class="wn">'+WN[k]+'</div>':'')+'</div></div>';
+      (DESC[k]?'<div class="wn">'+DESC[k]+'</div>':'')+(w?'<div class="wt">🏋️ '+C.esc(w)+'</div>':(DESC[k]?'':'<div class="wt">Sans poids</div>'))+(WN[k]?'<div class="wn">'+C.esc(WN[k])+'</div>':'')+'</div></div>';
   }
 
   // ---- Page ----
-  var reps=sp.reps||10, rounds=sp.rounds||5;
-  var pSets=sp.plankSets||3, pSec=sp.plankSec||45, pPause=sp.plankPause||30;
-  var jSets=sp.jjSets||3, jReps=sp.jjReps||10, jPause=sp.jjPause||60;
+  function num(v,d){ return (typeof v==="number" && !isNaN(v))?v:d; }   // une pause de 0 s reste 0 s
+  var reps=num(sp.reps,10), rounds=num(sp.rounds,5);
+  var pSets=num(sp.plankSets,3), pSec=num(sp.plankSec,45), pPause=num(sp.plankPause,30);
+  var jSets=num(sp.jjSets,3), jReps=num(sp.jjReps,10), jPause=num(sp.jjPause,60);
   function fois(n){ return n+" fois"; }
   function dur(sec){ return sec>=60?(sec/60)+" min":sec+" s"; }
 
@@ -107,14 +119,14 @@
   html+='<div class="rest">😮‍💨 Pause · je bois un peu d\'eau</div>';
 
   html+='<div class="step"><h2>2 · La planche : '+pSets+' × '+dur(pSec)+'</h2>'+
-    '<p class="what">'+pSets+' planches de '+dur(pSec)+', avec '+dur(pPause)+' de pause entre chaque. Je lance, le chrono enchaîne tout seul.</p>'+
+    '<p class="what">'+pSets+' planche'+(pSets>1?'s':'')+' de '+dur(pSec)+(pSets>1?(pPause>0?', avec '+dur(pPause)+' de pause entre chaque':', sans pause'):'')+'. Je lance, le chrono enchaîne tout seul.</p>'+
     frames("planche","")+
     '<div class="btns"><button class="tbtn" id="plankGo">▶ Lancer les '+pSets+' planches</button></div>'+
     '<div class="timer" id="timerPlank"><div class="lbl"></div><div class="big"></div><div class="nx"></div><button class="stop">■ Arrêter</button></div>'+
     chips("plank",pSets,"Planche")+'</div>';
 
   html+='<div class="step"><h2>3 · Jumping jacks : '+jSets+' × '+jReps+'</h2>'+
-    '<p class="what">'+jSets+' séries de '+jReps+' jumping jacks, avec '+dur(jPause)+' de pause entre chaque. Quand je coche une série, la pause se lance toute seule.</p>'+
+    '<p class="what">'+jSets+' série'+(jSets>1?'s':'')+' de '+jReps+' jumping jacks'+(jSets>1&&jPause>0?', avec '+dur(jPause)+' de pause entre chaque. Quand je coche une série, la pause se lance toute seule.':'.')+'</p>'+
     frames("jumping","")+
     '<div class="timer" id="timerJJ"><div class="lbl"></div><div class="big"></div><div class="nx"></div><button class="stop">■ Arrêter</button></div>'+
     chips("jj",jSets,"Série")+'</div>';
@@ -183,7 +195,7 @@
       setChip(id,on);
       // jumping jacks : la pause se lance toute seule après une série cochée (sauf la dernière)
       var m=/^jj(\d+)$/.exec(id);
-      if(on && m && parseInt(m[1],10)<jSets){
+      if(on && m && parseInt(m[1],10)<jSets && jPause>0){
         runList(document.getElementById("timerJJ"),[{label:"Pause avant la série "+(parseInt(m[1],10)+1),sec:jPause,kind:"pause"}]);
       }
     };
@@ -193,7 +205,7 @@
     function mk(n){ return function(){ setChip("plank"+n,true); }; }
     for(i=1;i<=pSets;i++){
       list.push({label:"Planche "+i+" / "+pSets,sec:pSec,onEnd:mk(i)});
-      if(i<pSets) list.push({label:"Pause "+dur(pPause),sec:pPause,kind:"pause"});
+      if(i<pSets && pPause>0) list.push({label:"Pause "+dur(pPause),sec:pPause,kind:"pause"});
     }
     runList(document.getElementById("timerPlank"),list);
   };

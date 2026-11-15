@@ -1,0 +1,30 @@
+/* Pages des parents (reglages.html, bilan.html) : se greffe sur shop.css et ponctuel.css */
+input[type=number],input[type=date]{font-size:1.05rem;padding:10px 12px;border:2px solid #cfd9e8;border-radius:12px;
+  background:#fff;color:var(--ink);margin:4px 0;}
+input[type=number]{width:86px;text-align:center;}
+input[type=number]:focus,input[type=date]:focus{outline:none;border-color:var(--accent);}
+.fl{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0;font-weight:700;}
+.fl > span{color:var(--muted);}
+.fl select{width:auto;flex:1 1 140px;}
+.kidbar{align-items:center;margin:0 0 12px;}
+.kidbar .lbl{font-weight:800;color:var(--muted);margin-right:4px;}
+.chip.day{min-width:44px;padding:8px 10px;border-radius:12px;}
+.nums{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px;}
+.num{flex:1 1 140px;background:#f4f7fb;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;}
+.num .l{font-size:.8rem;font-weight:800;color:var(--muted);line-height:1.2;}
+.num .v{display:flex;align-items:center;gap:6px;}
+.num .u{font-weight:800;color:var(--muted);}
+.preview{background:#eef6ff;color:#2f6fd0;border:1px solid #cfe2fb;border-radius:12px;padding:8px 10px;font-weight:800;margin:4px 0 10px;line-height:1.3;}
+.exo-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0;}
+.exo-line b{min-width:70px;}
+.exo-line input[type=text]{flex:1 1 150px;width:auto;}
+.money{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:6px 0;}
+.money b{min-width:70px;}
+.money select{width:auto;flex:1 1 130px;}
+.row.off{opacity:.6;background:#f6f8fc;}
+.row.off .nm{text-decoration:line-through;color:var(--muted);}
+.row.opt{border-style:dashed;}
+.check-line{display:flex;align-items:center;font-weight:700;margin:8px 0;line-height:1.25;}
+.check-line input{width:24px;height:24px;margin-right:10px;flex:none;}
+.btn.redo{background:#fdecec;color:#a12320;}
+

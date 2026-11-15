@@ -47,7 +47,7 @@
   // (redessiner sous le doigt fait perdre le toucher sur iPhone/iPad)
   var lastSig="";
   function signature(){ return C.visibleTasks(CHILD, cfg, today, tomorrow).map(function(t){ return t.id+(isDone(t)?"1":"0"); }).join(","); }
-  function onRemote(){ if(signature()!==lastSig) applyDay(); else updateSync(); }
+  function onRemote(){ if(signature()!==lastSig) applyDay(); else { updateSync(); updateLight(); } }   // feu : journée sans écran décidée à distance
 
   // ---- Nouveau jour (page restée ouverte la nuit) : on recharge avant toute coche ----
   var testDate=!!C.qs("date");
@@ -65,7 +65,7 @@
   function updateLight(){
     var n=C.now(), h=n.getHours()+n.getMinutes()/60;
     var gateLeft=tasks.filter(function(t){return t.gate && !isDone(t);}).length;
-    var st=C.screenStatus(h,gateLeft);
+    var st=C.screenStatus(h,gateLeft,C.screenBan(CHILD,today));
     lightEl.className="screen-light "+st.k;
     lightEl.innerHTML="<div class='t'>"+st.t+"</div><div class='s'>"+st.s+(st.k==="green"?" · à valider sur la tablette":"")+"</div>";
     var tb=C.timeBanner(h, C.isRestDay(n));
