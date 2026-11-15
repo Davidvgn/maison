@@ -62,7 +62,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
 
 <script>
 (function(){
-  var q=["children.js","firebase-config.js","sync.js","shop.js","chores-core.js","ponctuel.js"], t=Date.now();
+  var q=["parent.js","children.js","firebase-config.js","sync.js","shop.js","chores-core.js","ponctuel.js"], t=Date.now();
   function next(){
     if(!q.length) return;
     var s=document.createElement("script"); s.src=q.shift()+(location.protocol==="file:"?"":"?t="+t);

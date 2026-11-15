@@ -22,7 +22,7 @@ var FILES = [
   "index.html", "tablet.html", "jeremy.html", "liam.html", "nina.html",
   "courses.html", "liste.html", "ponctuel.html", "sport.html", "guide.html", "connexion.html", "reglages.html", "bilan.html",
   "children.js", "firebase-config.js", "sync.js", "chores-core.js", "chores.js", "house.js",
-  "shop.js", "courses.js", "liste.js", "ponctuel.js", "sport.js", "guide.js", "reglages.js", "bilan.js",
+  "shop.js", "courses.js", "liste.js", "ponctuel.js", "sport.js", "guide.js", "reglages.js", "bilan.js", "parent.js",
   "chores.css", "shop.css", "ponctuel.css", "parents.css",
   "manifest.webmanifest", "icone-180.png", "icone-192.png", "icone-512.png", "icone-maskable-512.png"
 ];

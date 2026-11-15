@@ -22,6 +22,9 @@ input[type=number]:focus,input[type=date]:focus{outline:none;border-color:var(--
 .money b{min-width:70px;}
 .money select{width:auto;flex:1 1 130px;}
 .money input.amount{width:92px;flex:none;text-align:center;}
+input.code{font-size:1.4rem;letter-spacing:.3em;text-align:center;padding:10px 12px;border:2px solid #cfd9e8;border-radius:12px;
+  background:#fff;color:var(--ink);width:150px;margin:4px 6px 4px 0;-webkit-text-security:disc;}
+input.code:focus{outline:none;border-color:var(--accent);}
 .row.off{opacity:.6;background:#f6f8fc;}
 .row.off .nm{text-decoration:line-through;color:var(--muted);}
 .row.opt{border-style:dashed;}

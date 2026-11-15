@@ -89,7 +89,7 @@
   var today = new Date(), todayStr = C.ymd(today), startedAt = Date.now();
   var KID_K = "maison:reglages:kid";
   var ui = {kid: "jeremy", banDays: {}, banKids: {}, banMotif: "", banTouched: false, confirm: null,
-            money: null, sport: null, sportKid: null, edit: null, form: null};
+            money: null, sport: null, sportKid: null, edit: null, form: null, code: null};
   try{ var savedKid = localStorage.getItem(KID_K); if(savedKid && K[savedKid]) ui.kid = savedKid; }catch(e0){}
   if(qs("kid") && K[qs("kid")]) ui.kid = qs("kid");
   ui.banDays[todayStr] = 1;   // « Aujourd'hui » par défaut ; le premier jour touché remplace ce choix
@@ -618,6 +618,52 @@
     });
   }
 
+  // =============== 📱 Cet appareil : code parent (tablette partagée avec les enfants, voir parent.js) ===============
+  function renderDevice(){
+    var box = $("device"), L = window.ParentLock;
+    box.innerHTML = "";
+    box.appendChild(el("h2", null, "📱 Cet appareil"));
+    if(!L){ box.appendChild(el("div", "empty", "Le code parent n'a pas pu se charger : recharge la page.")); return; }
+    if(!ui.code && L.shared()){
+      box.appendChild(el("div", "sh-sub", "🔒 Partagé avec les enfants : sur cet appareil, les réglages, le bilan et les tâches ponctuelles demandent le code parent. Sans toucher l'écran pendant 2 minutes, la page se reverrouille."));
+      box.appendChild(btn("🔒 Verrouiller maintenant", "ok", function(){ L.lockNow(); }));
+      box.appendChild(btn("Changer le code", "ghost", function(){ ui.code = {a: "", b: ""}; render(); }));
+      var key = "unshare", armed = ui.confirm === key;
+      box.appendChild(btn(armed ? "Appuie encore : plus de code sur cet appareil" : "Ne plus demander de code ici", "ghost", function(){
+        twoTap(key, function(){ L.clear(); flash("Cet appareil ne demande plus de code parent."); });
+      }));
+      return;
+    }
+    if(!ui.code){
+      box.appendChild(el("div", "sh-sub", "Ici, les pages des parents s'ouvrent sans code. Sur la tablette de la cuisine (partagée avec les enfants), demande un code parent : les enfants ne pourront plus y ouvrir les réglages, le bilan ni les tâches ponctuelles. Pas sur vos téléphones."));
+      box.appendChild(btn("C'est la tablette de la cuisine : demander un code", "ok", function(){ ui.code = {a: "", b: ""}; render(); }));
+      return;
+    }
+    var f = el("div", "inline");
+    f.appendChild(el("div", "sec", "Code parent à 4 chiffres, gardé sur cet appareil seulement"));
+    function codeInput(prop, ph){
+      // champ numérique masqué, qui n'est pas un champ « mot de passe » (le navigateur ne propose pas de l'enregistrer)
+      var i = el("input"); i.type = "tel"; i.className = "code"; i.maxLength = 4; i.placeholder = ph;
+      i.setAttribute("inputmode", "numeric"); i.setAttribute("autocomplete", "off");
+      i.value = ui.code[prop];
+      i.oninput = function(){ var v = i.value.replace(/\D/g, "").slice(0, 4); ui.code[prop] = v; if(i.value !== v) i.value = v; };
+      return i;
+    }
+    f.appendChild(codeInput("a", "Code"));
+    f.appendChild(codeInput("b", "Le même code"));
+    f.appendChild(btn("Enregistrer le code", "ok", function(){
+      var a = ui.code.a, b = ui.code.b;
+      if(!/^\d{4}$/.test(a)){ flash("Le code fait 4 chiffres."); return; }
+      if(a !== b){ flash("Les deux codes ne sont pas les mêmes : retape-les."); return; }
+      if(!L.setCode(a)){ flash("Cet appareil n'a pas pu garder le code (navigation privée ?)."); return; }
+      ui.code = null;
+      flash("✓ Code parent enregistré sur cet appareil : il sera demandé pour les réglages, le bilan et les tâches ponctuelles.");
+      render();
+    }));
+    f.appendChild(btn("Annuler", "ghost", function(){ ui.code = null; render(); }));
+    box.appendChild(f);
+  }
+
   // ---- Affichage ----
   function typing(){
     var a = document.activeElement;
@@ -626,7 +672,7 @@
   function render(){
     pendingRender = false;
     renderStatus();
-    renderBan(); renderMoney(); renderKidbar(); renderSport(); renderTasks(); renderCommon();
+    renderBan(); renderMoney(); renderKidbar(); renderSport(); renderTasks(); renderCommon(); renderDevice();
   }
   function onChange(){
     renderStatus();

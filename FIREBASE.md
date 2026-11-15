@@ -243,7 +243,7 @@ Pour donner une tâche en plus à un ou plusieurs enfants, un jour précis (« r
 
 ## Les réglages (parents)
 
-Pour changer le programme des enfants sans mise à jour du site : `reglages.html` (tuile « ⚙️ Réglages » sur la page tablette), compte `famille` seulement.
+Pour changer le programme des enfants sans mise à jour du site : `reglages.html` (tuile « ⚙️ Réglages » sur la page tablette), compte `famille` seulement ; sur la tablette de la cuisine, derrière le code parent (voir « Code parent »).
 
 - **📵 Journée sans écran** : un ou plusieurs jours (aujourd'hui, demain, samedi, dimanche, ou un autre jour), un ou plusieurs enfants, un motif facultatif. Ce jour-là, le feu de l'enfant reste rouge toute la journée (« 📵 Pas d'écran aujourd'hui · Décision des parents : motif »), même si toutes ses tâches sont faites, sur son téléphone comme sur la tablette. ✕ (deux appuis) rend les écrans. Les jours passés depuis plus de 15 jours sont effacés quand la page s'ouvre.
 - **💰 Argent de poche** : un montant par enfant, par semaine ou par mois. Il sert au bilan de la semaine (voir plus bas).
@@ -257,9 +257,19 @@ Pour changer le programme des enfants sans mise à jour du site : `reglages.html
 - Règles à publier (étape 6) avant de mettre cette version en ligne : sinon la page affiche « Impossible de charger les réglages » et un réglage enregistré disparaît au bout de quelques secondes.
 - Ne se règle pas ici (il faut une mise à jour du site) : les tâches communes elles-mêmes, les règles de la maison, les heures (19 h, coucher), les rayons des courses.
 
+## Code parent (tablette de la cuisine)
+
+La tablette est connectée en compte `famille` : sans précaution, un enfant pourrait y ouvrir les réglages (lever sa journée sans écran), le bilan (se pardonner, annuler sa retenue) ou les tâches ponctuelles (retirer la sienne). D'où un code parent, sur la tablette seulement.
+
+- **Mise en place, une fois, sur la tablette** : ⚙️ Réglages > encadré « 📱 Cet appareil » > « C'est la tablette de la cuisine : demander un code » > un code à 4 chiffres, deux fois > Enregistrer. Pas sur vos téléphones (ils ne demandent rien).
+- Ensuite, sur la tablette, les pages Réglages, Bilan de la semaine et Tâche ponctuelle s'ouvrent derrière un pavé « 🔒 Code parent ». Une fois le code tapé : 2 minutes pour passer d'une de ces pages à l'autre ; sans toucher l'écran pendant 2 minutes, la page se reverrouille (« 🔒 Verrouiller maintenant » le fait tout de suite). 5 codes faux : 30 secondes d'attente.
+- Le code reste sur la tablette (son empreinte, pas le code lui-même) : rien dans la base, rien à publier. Changer le code ou l'enlever : même encadré.
+- **Code oublié** : sur la tablette, Chrome > Paramètres > Paramètres des sites > `davidvgn.github.io` > Effacer les données, puis reconnecter la tablette (étape 10) et remettre un code. Une simple déconnexion ne l'efface pas.
+- C'est une barrière contre un enfant qui tapote, pas contre quelqu'un qui fouillerait le navigateur avec des outils de développeur. Les courses, les machines et la page de connexion restent ouvertes sur la tablette, comme avant (« à surveiller »).
+
 ## Le bilan de la semaine (parents)
 
-Qui a fait quoi, et surtout ce qui n'a pas été fait, avec la retenue sur l'argent de poche : `bilan.html` (tuile « 📊 Bilan de la semaine » sur la page tablette, ou appui long sur l'icône de l'app), compte `famille` seulement. Les enfants ne le voient pas.
+Qui a fait quoi, et surtout ce qui n'a pas été fait, avec la retenue sur l'argent de poche : `bilan.html` (tuile « 📊 Bilan de la semaine » sur la page tablette, ou appui long sur l'icône de l'app), compte `famille` seulement. Les enfants ne le voient pas sur leur téléphone ; sur la tablette de la cuisine, le code parent le protège (voir plus haut).
 
 - **La semaine** : du lundi au dimanche. Par défaut, la dernière semaine finie (le lundi, celle qui vient de se terminer) ; ◀ ▶ pour en changer. La semaine en cours ne montre que les jours finis.
 - **Pour chaque enfant** : les tâches obligatoires faites sur le total, celles qui n'ont pas été faites (jour par jour), les facultatives faites, et une bande « jour par jour » (lun 22/24…, WE pour les tâches « 1 fois ce week-end »).
