@@ -28,3 +28,30 @@ input[type=number]:focus,input[type=date]:focus{outline:none;border-color:var(--
 .check-line input{width:24px;height:24px;margin-right:10px;flex:none;}
 .btn.redo{background:#fdecec;color:#a12320;}
 
+/* Bilan de la semaine */
+.week{display:flex;align-items:center;gap:8px;margin:0 0 12px;}
+.week .t{flex:1;text-align:center;font-weight:800;font-size:1.05rem;line-height:1.25;}
+.kidcard{border-radius:18px;margin-bottom:14px;background:#fff;border:2px solid var(--line);overflow:hidden;box-shadow:0 2px 10px rgba(40,60,90,.07);}
+.kidcard .kh{color:#fff;padding:10px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+.kidcard .kh .nm{flex:1 1 120px;font-size:1.35rem;font-weight:800;padding:0;}
+.kidcard .kh .pct{background:rgba(0,0,0,.22);border-radius:12px;padding:4px 10px;font-weight:800;}
+.kidcard .kb{padding:10px 12px;}
+.sum{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px;}
+.sum .c{flex:1 1 90px;background:#f4f7fb;border-radius:12px;padding:8px;text-align:center;}
+.sum .c b{display:block;font-size:1.25rem;}
+.sum .c span{font-size:.8rem;color:var(--muted);font-weight:700;}
+.sum .c.bad b{color:#a12320;}
+.sum .c.ok b{color:#1f8a55;}
+.money-line{background:var(--warn-bg);border:2px solid #ffe39c;border-radius:12px;padding:8px 10px;font-weight:700;line-height:1.35;margin:6px 0;}
+.money-line.ok{background:var(--ok-bg);border-color:#9fe0bd;color:#1f8a55;}
+.money-line.none{background:#f4f7fb;border-color:var(--line);color:var(--muted);}
+.days{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0;}
+.days .d{flex:1 1 44px;text-align:center;border-radius:10px;padding:5px 2px;background:#f4f7fb;font-size:.8rem;font-weight:800;line-height:1.2;}
+.days .d.full{background:var(--ok-bg);color:#1f8a55;}
+.days .d.miss{background:#fdecec;color:#a12320;}
+.days .d.skip{background:#eef2f8;color:#aab6c8;text-decoration:line-through;}
+.days .d.future{background:transparent;color:#c3cbd8;border:1px dashed var(--line);}
+.row.miss .nm small.when{color:#a12320;font-weight:800;}
+.row.forgiven{opacity:.65;}
+.row.forgiven .nm{text-decoration:line-through;color:var(--muted);}
+.settled{background:var(--ok-bg);color:#1f8a55;border-radius:12px;padding:8px 10px;font-weight:800;margin:8px 0;}

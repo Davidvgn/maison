@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#34415c" />
+<meta name="robots" content="noindex" />
+<title>Bilan de la semaine</title>
+<link rel="stylesheet" href="shop.css" />
+<link rel="stylesheet" href="ponctuel.css" />
+<link rel="stylesheet" href="parents.css" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icone-180.png" />
+<script>
+// Hors réseau : sw.js garde une copie des pages sur l'appareil (FIREBASE.md, « Sans réseau »)
+try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").then(null, function(){}); }); }catch(e){}
+</script>
+</head>
+<body>
+<div class="sh-head">
+  <button class="sh-back" id="back" type="button">← Retour</button>
+  <h1>📊 Bilan de la semaine</h1>
+</div>
+
+<div id="gate"><div class="msg">Chargement… Si rien ne s'affiche, recharge la page.</div></div>
+<div id="app" style="display:none">
+  <div class="topbar"><div id="status" class="msg"></div></div>
+  <div class="week" id="week"></div>
+  <div id="kids"></div>
+  <div class="sh-sub" id="foot"></div>
+</div>
+
+<script>
+(function(){
+  var q=["children.js","firebase-config.js","sync.js","shop.js","chores-core.js","bilan.js"], t=Date.now();
+  function next(){
+    if(!q.length) return;
+    var s=document.createElement("script"); s.src=q.shift()+(location.protocol==="file:"?"":"?t="+t);
+    s.onload=next; s.onerror=function(){ window.LOAD_FAILED=true; next(); }; document.body.appendChild(s);
+  }
+  next();
+})();
+</script>
+</body>
+</html>

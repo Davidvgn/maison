@@ -321,6 +321,25 @@
     if(!signedIn()) return;
     enqueue("extra/" + day, null);
   }
+  // Lecture ponctuelle d'un emplacement, sans flux ni copie sur l'appareil (bilan : coches des jours passés)
+  // cb(erreur, données) ; erreur : "out" (pas connecté), "denied" (refusé par la base), "net" (pas de réseau), "config", "path"
+  function read(path, cb){
+    if(!/^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*$/.test(String(path))){ cb("path"); return; }
+    var retried = false;
+    function attempt(force){
+      withToken(function(err, tok){
+        if(err){ cb(err); return; }
+        req("GET", DB + "/" + path + ".json?auth=" + encodeURIComponent(tok), null, null, 20000, function(st, j){
+          if(st === 200){ netDown = false; cb(null, j); return; }
+          if((st === 401 || st === 403) && !retried){ retried = true; dropToken(); attempt(true); return; }   // jeton expiré ? un essai avec un neuf
+          if(st === 401 || st === 403){ cb("denied"); return; }
+          if(st === 0){ netDown = true; notify(); }
+          cb("net");
+        });
+      }, force);
+    }
+    attempt(false);
+  }
   // Réglages (/config) et bilan (/bilan) : réservés aux parents par les droits de la base
   function setConfig(group, id, v){
     if(!signedIn()) return;
@@ -766,6 +785,7 @@
     clearExtra: clearExtra,
     setConfig: setConfig,
     setBilan: setBilan,
+    read: read,
     getGroup: getGroup,
     groups: groups,
     houseKnown: function(){ return !!knownRoots.house; },

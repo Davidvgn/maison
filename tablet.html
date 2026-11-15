@@ -314,6 +314,13 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       xo.onclick=function(){ location.href="ponctuel.html?back=tablet.html"; };
       xr.appendChild(xo); xt.appendChild(xr);
       wrap.appendChild(xt);
+      var bl=el("div","tile");
+      var bn=el("div","tn"); bn.textContent="📊 Bilan de la semaine"; bl.appendChild(bn);
+      var bs=el("div","ts"); bs.textContent="Ce qui n'a pas été fait, et la retenue sur l'argent de poche"; bl.appendChild(bs);
+      var br=el("div","tb"), bo=el("button","go"); bo.type="button"; bo.textContent="Voir";
+      bo.onclick=function(){ location.href="bilan.html?back=tablet.html"; };
+      br.appendChild(bo); bl.appendChild(br);
+      wrap.appendChild(bl);
       var rg=el("div","tile");
       var rn=el("div","tn"); rn.textContent="⚙️ Réglages"; rg.appendChild(rn);
       var rs=el("div","ts"); rs.textContent="Journée sans écran, sport, tâches de chaque enfant, argent de poche"; rg.appendChild(rs);

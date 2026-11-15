@@ -131,6 +131,9 @@ Vérifie-les avec le **Rules Playground** (bouton dans l'éditeur de règles, «
 | écriture | `/bilan/argent/liam` | UID famille | `"huit euros"` | ❌ refusé |
 | lecture | `/bilan` | UID famille | | ✅ autorisé |
 | lecture | `/bilan` | UID de Liam | | ❌ refusé |
+| écriture | `/bilan/2026-W46/liam` | UID famille | `"{\"x\":1}"` | ✅ autorisé |
+| écriture | `/bilan/2026-W46/liam` | UID de Liam | `"{}"` | ❌ refusé |
+| écriture | `/bilan/semaine/liam` | UID famille | `"{}"` | ❌ refusé |
 
 ### 7. Récupérer la clé API web
 **⚙️ Paramètres du projet > Général > Vos applications > icône Web `</>`** > surnom `maison` (ne coche pas Firebase Hosting) > **Enregistrer**.
@@ -249,6 +252,20 @@ Pour changer le programme des enfants sans mise à jour du site : `reglages.html
 - Données : `/config/<enfant>/sport`, `/config/<enfant>/taches`, `/config/<enfant>/cachees` (texte JSON, format décrit en tête de `chores-core.js`) ; `/config/ecran/<AAAAMMJJ><enfant>` = motif ; `/bilan/argent/<enfant>` = `"10|semaine"` ou `"40|mois"`. Les réglages sont lisibles par tous les comptes connectés (les pages des enfants en ont besoin, motif d'une journée sans écran compris) : n'y écris rien que les enfants ne doivent pas voir.
 - Règles à publier (étape 6) avant de mettre cette version en ligne : sinon la page affiche « Impossible de charger les réglages » et un réglage enregistré disparaît au bout de quelques secondes.
 - Ne se règle pas ici (il faut une mise à jour du site) : les tâches communes elles-mêmes, les règles de la maison, les heures (19 h, coucher), les rayons des courses.
+
+## Le bilan de la semaine (parents)
+
+Qui a fait quoi, et surtout ce qui n'a pas été fait, avec la retenue sur l'argent de poche : `bilan.html` (tuile « 📊 Bilan de la semaine » sur la page tablette, ou appui long sur l'icône de l'app), compte `famille` seulement. Les enfants ne le voient pas.
+
+- **La semaine** : du lundi au dimanche. Par défaut, la dernière semaine finie (le lundi, celle qui vient de se terminer) ; ◀ ▶ pour en changer. La semaine en cours ne montre que les jours finis.
+- **Pour chaque enfant** : les tâches obligatoires faites sur le total, celles qui n'ont pas été faites (jour par jour), les facultatives faites, et une bande « jour par jour » (lun 22/24…, WE pour les tâches « 1 fois ce week-end »).
+- **Comptent** : les tâches obligatoires des jours finis (y compris celles qui ne bloquent pas l'écran, comme celles du soir), les tâches ponctuelles « avant l'écran », et une seule fois chaque tâche « 1 fois ce week-end », quand le dimanche est fini. **Ne comptent pas** : les facultatives, les tâches de la maison (lave-vaisselle, sèche-linge, étendage : elles vont au premier qui les fait), le jour en cours.
+- **Retenue, au prorata** : chaque tâche non faite retire l'argent de poche de la semaine divisé par le nombre de tâches obligatoires de la semaine. Exemple : 8 € la semaine, 222 tâches obligatoires, 33 pas faites : 8 × 33 ÷ 222 = 1,19 € de retenue, 6,81 € donnés. Argent de poche au mois : la part de la semaine est montant × 12 ÷ 52 (40 € par mois = 9,23 € la semaine). Sans argent de poche renseigné (page des réglages), le bilan s'affiche sans retenue.
+- **Punition éventuelle** : « Pardonner » une tâche (elle compte comme faite) ; « Ne pas compter ce jour » (deux appuis : absent, malade ; le jour sort du calcul, tâches et total ; un appui sur le jour barré le recompte) ; « Pas de retenue cette semaine ».
+- **« ✓ Noter comme réglé »** garde le montant donné et la date. Si le bilan change ensuite (un pardon, un jour retiré), la page le dit.
+- **Limites** : le calcul se fait avec les réglages actuels. Une tâche ajoutée dans les réglages ne compte qu'à partir du jour de son ajout ; une tâche retirée ou masquée ne compte plus, même pour les semaines passées. Les tâches ponctuelles ne sont gardées que 15 jours : au-delà, elles sortent du bilan. Une tâche commune renommée dans le code (mise à jour du site) perd ses coches d'avant pour la base : le bilan la verrait non faite les jours d'avant le changement (à pardonner).
+- Les coches sont lues dans la base à l'ouverture de la page : il faut du réseau.
+- Données : `/bilan/<AAAA-Wnn>/<enfant>` (texte JSON : pardons `p`, jours non comptés `j`, pas de retenue `x`, réglé `ok`), lisible et modifiable par le compte `famille` seulement.
 
 ## Sans réseau (au magasin)
 
