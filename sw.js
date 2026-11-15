@@ -89,12 +89,17 @@ function noCopy(req){
     '<p><a href="index.html" style="color:#2f6fd0;font-weight:800">← Les pages de la maison</a></p></body></html>',
     {status: 200, headers: {"Content-Type": "text/html; charset=utf-8"}});
 }
-// Réseau, avec un délai : une réponse arrivée trop tard met quand même la copie à jour
+// Réseau, avec un délai : une réponse arrivée trop tard met quand même la copie à jour.
+// Une page (navigation) est toujours revérifiée auprès du site (requête conditionnelle, légère) : sans ça, le
+// navigateur la sert de son propre cache pendant 10 min (GitHub Pages), même sans réseau, et elle passerait pour
+// « venue du site » alors que ses scripts, eux, ne peuvent plus venir du site.
 function fromNetwork(req, wait){
+  var nav = req.mode === "navigate";
   return new Promise(function(resolve, reject){
     var late = false;
     var timer = setTimeout(function(){ late = true; reject(new Error("délai dépassé")); }, wait);
-    fetch(req).then(function(resp){
+    fetch(nav ? new Request(req.url, {cache: "no-cache", credentials: "same-origin"}) : req).then(function(resp){
+      if(nav && resp.redirected){ clearTimeout(timer); if(!late) resolve(Response.redirect(resp.url, 302)); return; }
       clearTimeout(timer);
       if(storable(resp)){
         var copy = resp.clone();
