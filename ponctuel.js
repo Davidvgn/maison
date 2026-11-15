@@ -172,10 +172,16 @@
     if(old) S.setConfig("ponctuel", old.id, null);
     S.setConfig("ponctuel", newId(), (must ? "1" : "0") + "|" + label);
   }
-  // Première ouverture après la mise à jour : les tâches données ces 15 derniers jours rejoignent la liste gardée
+  // Première ouverture après la mise à jour : les tâches données ces 15 derniers jours rejoignent la liste gardée.
+  // Une seule fois : seulement si la liste gardée est encore vide, et jamais deux fois sur le même appareil
+  // (une tâche supprimée ou renommée de la liste ne doit pas revenir à l'ouverture suivante).
+  var SEED_K = "maison:ponctuel:reprise";
   function seed(){
     if(seeded || !S.known("config") || !S.known("extra")) return;
     seeded = true;
+    var done = false;
+    try{ done = !!localStorage.getItem(SEED_K); localStorage.setItem(SEED_K, "1"); }catch(e0){ done = true; }
+    if(done || saved().length) return;
     var res = entries(), days = [], d, i, ids, j, e, have = {}, all = saved();
     for(i = 0; i < all.length; i++) have[H.norm(all[i].label)] = 1;
     for(d in res){ if(has(res, d)) days.push(d); }
@@ -505,10 +511,13 @@
     renderSugg(); renderLib(); renderQuick(); renderCal(); renderPicked(); renderWho();
     renderUpcoming(); renderSaved();
   }
+  var libSig = "";
   function onChange(){
     renderStatus();
     prune();
     seed();
+    var cs = C.confSig();
+    if(cs !== libSig){ libSig = cs; libCache = null; if(ui.showLib) renderLib(); }   // les tâches de chaque enfant ont pu changer (réglages)
     renderUpcoming();   // ces trois-là ne touchent pas au champ en cours de saisie
     renderSugg();
     if(!renaming()) renderSaved();

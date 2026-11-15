@@ -79,7 +79,7 @@
   app.style.display = "block";
 
   // ---- La semaine affichée (du lundi au dimanche) ----
-  var now = C.now(), todayStr = C.ymd(now);
+  var now = C.now(), todayStr = C.ymd(now), startedAt = Date.now();
   function noon(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0); }
   function addDays(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12, 0, 0); }
   function mondayOf(d){ var x = noon(d); return addDays(x, -((x.getDay() + 6) % 7)); }
@@ -174,7 +174,7 @@
 
   // ---- Le calcul ----
   function compute(kid){
-    var dec = decisions(kid), data = ui.data || {}, days = weekDays(), we = {};
+    var dec = decisions(kid), data = ui.data || {}, days = weekDays(), we = {}, weOpt = {};
     var res = {days: [], missed: [], forgiven: [], skipped: [], req: 0, done: 0, opt: 0, dec: dec, we: null};
     days.forEach(function(d){
       var ds = C.ymd(d), info = {d: d, ymd: ds, req: 0, done: 0, state: ""};
@@ -184,6 +184,7 @@
       var got = (data[ds] && data[ds][kid]) || {};
       C.buildTasks(K[kid], d, addDays(d, 1)).concat(C.extraTasks(kid, d)).forEach(function(t){
         if(t.block === "maison" || t.house || t.id === "avant19_Viderlelavevaisselle") return;   // tâches de la maison : au premier qui les fait
+        if(t.optional && t.scope === "weekend"){ weOpt[t.id] = 1; return; }                     // facultative du week-end : sa coche est dans la période du week-end
         if(t.optional){ if(got[t.id]) res.opt++; return; }
         if(t.scope === "weekend"){ if(!we[t.id]) we[t.id] = t; return; }                    // comptée une seule fois, plus bas
         info.req++;
@@ -199,6 +200,7 @@
     var sat = C.ymd(days[5]), sun = C.ymd(days[6]);
     if(finished(days[6]) && !(dec.j.indexOf(sat) !== -1 && dec.j.indexOf(sun) !== -1)){
       var gw = (data[weKey()] && data[weKey()][kid]) || {}, w = {req: 0, done: 0};
+      keys(weOpt).forEach(function(id){ if(gw[id]) res.opt++; });
       keys(we).forEach(function(id){
         var t = we[id], key = "WE/" + id;
         w.req++;
@@ -254,7 +256,7 @@
       body.appendChild(el("div", "empty", ui.start.getTime() === thisMonday.getTime() ? "Aucun jour fini cette semaine pour l'instant." : "Aucune tâche à compter cette semaine."));
     } else {
       var sum = el("div", "sum");
-      function cell(n, text, cls){ var c = el("div", "c" + (cls ? " " + cls : "")); c.appendChild(el("b", null, String(n))); c.appendChild(el("span", null, text)); sum.appendChild(c); }
+      var cell = function(n, text, cls){ var c = el("div", "c" + (cls ? " " + cls : "")); c.appendChild(el("b", null, String(n))); c.appendChild(el("span", null, text)); sum.appendChild(c); };
       cell(r.done - r.forgiven.length + " / " + r.req, "obligatoires faites", "ok");
       cell(r.missed.length, r.missed.length > 1 ? "pas faites" : "pas faite", r.missed.length ? "bad" : "");
       if(r.forgiven.length) cell(r.forgiven.length, r.forgiven.length > 1 ? "pardonnées" : "pardonnée", "");
@@ -376,7 +378,13 @@
       box.appendChild(btn("Réessayer", "", load));
       return;
     }
-    if(!S.known("config") || !S.known("extra")){ box.appendChild(el("div", "empty", "Chargement des réglages…")); return; }
+    // les décisions déjà prises (/bilan) doivent être là avant tout bouton : sinon un pardon noté sur l'autre téléphone serait écrasé
+    if(!S.known("config") || !S.known("extra") || !S.known("bilan")){
+      box.appendChild(el("div", "empty", Date.now() - startedAt > 8000
+        ? "Impossible de charger les réglages et les décisions de la semaine (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
+        : "Chargement des réglages…"));
+      return;
+    }
     KIDS.forEach(function(k){ if(K[k]) renderKid(k, box); });
     $("foot").textContent = "Comptent les tâches obligatoires des jours finis, et une seule fois les tâches « 1 fois ce week-end » quand le dimanche est fini. " +
       "Ne comptent pas : les facultatives, les tâches de la maison (lave-vaisselle, sèche-linge, étendage), aujourd'hui. " +
@@ -387,5 +395,8 @@
   S.watch([], [], function(){ if(!ui.loading) render(); else renderStatus(); }, ["config", "extra", "bilan"]);
   C.refreshVac(function(){ if(!ui.loading) render(); });   // vacances scolaires : changent la liste des jours d'école
   load();
-  setInterval(renderStatus, 3000);
+  setInterval(function(){
+    renderStatus();
+    if(!ui.loading && !ui.err && (!S.known("config") || !S.known("extra") || !S.known("bilan"))) render();   // « Chargement… » puis message d'erreur
+  }, 3000);
 })();

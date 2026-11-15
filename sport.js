@@ -12,10 +12,19 @@
   // Réglages des parents : la copie gardée sur l'appareil tout de suite, puis la base en direct
   var sportSig="";
   function sportOf(c){ return JSON.stringify([c.sport, c.sportWeights, c.sportNotes]); }
+  // Au plus un rechargement par minute : si l'appareil ne peut rien garder (stockage plein), pas de rechargement sans fin
+  function mayReload(){
+    try{
+      var k="maison:sport:reload", last=parseInt(sessionStorage.getItem(k)||"0",10)||0;
+      if(Date.now()-last<60000) return false;
+      sessionStorage.setItem(k, String(Date.now()));
+      return sessionStorage.getItem(k)!==null;
+    }catch(e){ return false; }
+  }
   if(S && S.enabled && S.account() && !C.qs("date")){
     S.watch([], [], function(){
       // les parents viennent de changer le sport : on recharge la page, sauf pendant un chrono
-      if(sportSig && sportOf(C.kidCfg(window.CHILDREN[kid]))!==sportSig && !tick) location.reload();
+      if(sportSig && sportOf(C.kidCfg(window.CHILDREN[kid]))!==sportSig && !tick && mayReload()) location.reload();
     }, ["config"]);
   }
   var cfg=C.kidCfg(window.CHILDREN[kid]);
@@ -108,7 +117,11 @@
   var pSets=num(sp.plankSets,3), pSec=num(sp.plankSec,45), pPause=num(sp.plankPause,30);
   var jSets=num(sp.jjSets,3), jReps=num(sp.jjReps,10), jPause=num(sp.jjPause,60);
   function fois(n){ return n+" fois"; }
-  function dur(sec){ return sec>=60?(sec/60)+" min":sec+" s"; }
+  function dur(sec){   // 45 s · 1 min · 1 min 15 s
+    if(sec<60) return sec+" s";
+    var m=Math.floor(sec/60), s=sec%60;
+    return m+" min"+(s?" "+s+" s":"");
+  }
 
   var html='';
   html+='<div class="step"><h2>1 · Le circuit : '+rounds+' tours</h2>'+

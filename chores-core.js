@@ -400,7 +400,13 @@
     var d=new Date(t);
     return pad2(d.getHours())+":"+pad2(d.getMinutes());
   }
-  function sameText(s){ return String(s).toLowerCase().replace(/\s+/g," ").replace(/^ | $/g,""); }
+  // Comparaison des libellés comme sur la page des parents (shop.js, norm) : sans majuscules ni accents, trait d'union = espace
+  var ACC={"à":"a","â":"a","ä":"a","é":"e","è":"e","ê":"e","ë":"e","î":"i","ï":"i","ô":"o","ö":"o","ù":"u","û":"u","ü":"u","ç":"c","œ":"oe","æ":"ae","ÿ":"y"};
+  function sameText(s){
+    var t=String(s).toLowerCase(), out="", i, c;
+    for(i=0;i<t.length;i++){ c=t.charAt(i); out+=ACC[c]||c; }
+    return out.replace(/[-'’\s]+/g," ").replace(/^ | $/g,"");
+  }
 
   // Tâches ponctuelles du jour pour cet enfant : /extra/<jour>/<enfant>_<id> = "1|libellé" (1 = avant l'écran, 0 = facultative).
   // La coche est une coche ordinaire (/done/<jour>/<enfant>/ponctuel_<id>) : mêmes règles, même affichage.

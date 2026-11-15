@@ -46,7 +46,8 @@
   // Reçu d'un autre appareil : on ne redessine que si une coche a vraiment changé
   // (redessiner sous le doigt fait perdre le toucher sur iPhone/iPad)
   var lastSig="";
-  function signature(){ return C.visibleTasks(CHILD, cfg, today, tomorrow).map(function(t){ return t.id+(isDone(t)?"1":"0"); }).join(","); }
+  // réglages des parents compris : une tâche devenue facultative, un nouveau libellé ou un sport changé se voient tout de suite
+  function signature(){ return C.visibleTasks(CHILD, cfg, today, tomorrow).map(function(t){ return t.id+(isDone(t)?"1":"0"); }).join(",")+"#"+C.confSig(); }
   function onRemote(){ if(signature()!==lastSig) applyDay(); else { updateSync(); updateLight(); } }   // feu : journée sans écran décidée à distance
 
   // ---- Nouveau jour (page restée ouverte la nuit) : on recharge avant toute coche ----

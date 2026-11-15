@@ -257,7 +257,7 @@
   // Sans réseau : de quand date la liste affichée (« liste à jour à 10:42 », « liste à jour le 14/11 à 18:05 »)
   function freshness(){
     var t = S.seenAt ? S.seenAt("shop") : 0;
-    if(!t) return "";
+    if(!t || !S.known("shop")) return "";   // seulement sur les pages qui montrent la liste (pas sur réglages, bilan…)
     var d = new Date(t), hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
     if(d.toDateString() === new Date().toDateString()) return " · liste à jour à " + hm;
     return " · liste à jour le " + pad2(d.getDate()) + "/" + pad2(d.getMonth() + 1) + " à " + hm;

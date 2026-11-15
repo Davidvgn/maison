@@ -254,9 +254,10 @@
     KIDS.forEach(function(k){
       var line = el("div", "money"), m = ui.money[k];
       line.appendChild(el("b", null, kidName(k)));
-      var inp = el("input"); inp.type = "number"; inp.min = "0"; inp.max = "500"; inp.step = "0.5"; inp.placeholder = "0";
-      inp.setAttribute("inputmode", "decimal");
-      inp.value = m.amount;
+      // champ texte (clavier numérique) : « 7,50 » avec une virgule est accepté partout, ce qu'un champ « nombre » ne garantit pas
+      var inp = el("input"); inp.type = "text"; inp.maxLength = 7; inp.placeholder = "0"; inp.className = "amount";
+      inp.setAttribute("inputmode", "decimal"); inp.setAttribute("autocomplete", "off");
+      inp.value = String(m.amount).replace(".", ",");
       inp.oninput = function(){ m.amount = inp.value; };
       line.appendChild(inp);
       line.appendChild(el("span", null, "€"));
@@ -272,15 +273,20 @@
   }
   function saveMoney(){
     if(!S.known("bilan") || !ui.money) return;
-    var bad = [], cur = S.getGroup("bilan", "argent");
+    var bad = [], cur = S.getGroup("bilan", "argent"), out = {};
+    // on vérifie les trois montants avant d'en écrire un seul : un montant mal tapé n'efface rien
     KIDS.forEach(function(k){
-      var m = ui.money[k], a = String(m.amount == null ? "" : m.amount).replace(",", ".").replace(/^\s+|\s+$/g, "");
-      if(a === "" || parseFloat(a) === 0){ if(has(cur, k)) S.setBilan("argent", k, null); return; }
+      var m = ui.money[k], a = String(m.amount == null ? "" : m.amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
+      if(a === "" || /^0+([.]0*)?$/.test(a)){ out[k] = null; return; }
       var n = Math.round(parseFloat(a) * 100) / 100;
-      if(!/^\d+([.]\d*)?$/.test(a) || isNaN(n) || n < 0 || n > 500){ bad.push(kidName(k)); return; }
-      S.setBilan("argent", k, String(n) + "|" + (m.per === "mois" ? "mois" : "semaine"));
+      if(!/^\d+([.]\d*)?$/.test(a) || isNaN(n) || n > 500){ bad.push(kidName(k)); return; }
+      out[k] = String(n) + "|" + (m.per === "mois" ? "mois" : "semaine");
     });
-    if(bad.length){ flash("Montant à revoir pour " + bad.join(", ") + " (un nombre entre 0 et 500)."); return; }
+    if(bad.length){ flash("Montant à revoir pour " + bad.join(", ") + " (un nombre entre 0 et 500, ex. 7,50) : rien n'a été enregistré."); return; }
+    KIDS.forEach(function(k){
+      if(out[k] === null){ if(has(cur, k)) S.setBilan("argent", k, null); }
+      else if(cur[k] !== out[k]) S.setBilan("argent", k, out[k]);
+    });
     flash("✓ Argent de poche enregistré.");
     ui.money = null;
     render();
@@ -434,14 +440,28 @@
     if(x.o) parts.push("facultative");
     return cap(parts.join(" · "));
   }
-  function openForm(i){
-    var list = ownList(ui.kid);
-    ui.edit = i;
-    ui.form = i === "new" ? {k: "", b: "soir", e: "", l: "", n: "", d: null, s: false, we: false, o: false, c: ""} : copyTask(list[i]);
+  // Une tâche se retrouve par son moment et sa clé, pas par sa place dans la liste
+  // (l'autre parent a pu ajouter ou retirer une tâche entre-temps)
+  function findTask(list, ref){
+    for(var i = 0; i < list.length; i++){ if(ref && list[i].b === ref.b && list[i].k === ref.k) return i; }
+    return -1;
+  }
+  function editing(x){ return !!(ui.edit && ui.edit !== "new" && ui.edit.b === x.b && ui.edit.k === x.k); }
+  // Jours où la tâche peut tomber (0 = dimanche) : deux tâches du même nom au même moment ne se gênent pas si leurs jours ne se croisent pas
+  function daysOf(x){ return x.we ? [6, 0] : (x.d && x.d.length ? x.d : [0, 1, 2, 3, 4, 5, 6]); }
+  function overlap(a, b){
+    var da = daysOf(a), db = daysOf(b), i;
+    for(i = 0; i < da.length; i++){ if(db.indexOf(da[i]) !== -1) return true; }
+    return false;
+  }
+  function openForm(x){
+    ui.edit = x === "new" ? "new" : {b: x.b, k: x.k};
+    ui.form = x === "new" ? {k: "", b: "soir", e: "", l: "", n: "", d: null, s: false, we: false, o: false, c: ""} : copyTask(x);
     ui.confirm = null;
     render();
     try{ var f = $("tLabel"); if(f) f.focus(); }catch(e){}
   }
+  function closeForm(){ ui.edit = null; ui.form = null; }
   function taskForm(){
     var f = ui.form, box = el("div", "inline");
     box.appendChild(el("div", "sec", ui.edit === "new" ? "Nouvelle tâche pour " + kidName(ui.kid) : "Modifier la tâche"));
@@ -483,47 +503,51 @@
     box.appendChild(check("Seulement les jours d'école", "s"));
     box.appendChild(check("Facultative (ne bloque pas l'écran, ne compte pas dans le bilan)", "o"));
     box.appendChild(btn("Enregistrer", "ok", saveTask));
-    box.appendChild(btn("Annuler", "ghost", function(){ ui.edit = null; ui.form = null; render(); }));
+    box.appendChild(btn("Annuler", "ghost", function(){ closeForm(); render(); }));
     return box;
   }
   function saveTask(){
-    var f = ui.form, kid = ui.kid, list = ownList(kid), label = H.cap(clean(f.l, 80)), norm = H.norm(label), i, editing = ui.edit !== "new";
+    var f = ui.form, kid = ui.kid, list = ownList(kid), label = H.cap(clean(f.l, 80)), norm = H.norm(label), i;
+    var isNew = ui.edit === "new", idx = isNew ? -1 : findTask(list, ui.edit);
+    if(!f) return;
+    if(!isNew && idx === -1){ closeForm(); flash("Cette tâche vient d'être modifiée ou retirée sur un autre appareil : rien n'a été changé."); render(); return; }
     if(!label){ flash("Écris la tâche."); return; }
-    for(i = 0; i < list.length; i++){
-      if((!editing || i !== ui.edit) && list[i].b === f.b && H.norm(list[i].l) === norm){ flash(kidName(kid) + " a déjà « " + label + " » à ce moment de la journée."); return; }
-    }
-    var common = commonTasks(kid);
-    for(i = 0; i < common.length; i++){
-      if(common[i].block === f.b && H.norm(common[i].label) === norm){ flash("« " + label + " » est déjà une tâche commune à ce moment de la journée."); return; }
-    }
     var t = {k: f.k, b: f.b, e: clean(f.e, 8), l: label, n: clean(f.n, 120),
              d: (f.we || !f.d || !f.d.length || f.d.length === 7) ? null : f.d.slice().sort(weekOrder),
              s: !!f.s, we: !!f.we, o: !!f.o, c: f.c || ""};
-    if(!editing){
+    // même nom au même moment de la journée, les mêmes jours : c'est un doublon (deux tâches du même nom à des jours
+    // différents restent possibles, comme le Febreze de Nina le mercredi et une fois le week-end)
+    for(i = 0; i < list.length; i++){
+      if(i !== idx && list[i].b === t.b && H.norm(list[i].l) === norm && overlap(list[i], t)){ flash(kidName(kid) + " a déjà « " + label + " » à ce moment de la journée, ces jours-là."); return; }
+    }
+    var common = commonTasks(kid);
+    for(i = 0; i < common.length; i++){
+      if(common[i].block === t.b && H.norm(common[i].label) === norm){ flash("« " + label + " » est déjà une tâche commune à ce moment de la journée."); return; }
+    }
+    if(isNew){
       t.k = newKey(kid, t.b, label, list, -1);
       t.c = todayStr;   // le bilan ne la compte qu'à partir d'aujourd'hui
       list.push(t);
     } else {
-      var old = list[ui.edit];
-      if(!old){ ui.edit = null; ui.form = null; render(); return; }
-      // même clé (les coches restent) ; un autre moment de la journée = une autre tâche pour la base
-      if(old.b !== t.b) t.k = newKey(kid, t.b, label, list, ui.edit);
-      list[ui.edit] = t;
+      // même clé : les coches restent. Un autre moment de la journée, c'est une autre tâche pour la base :
+      // nouvelle clé, et le bilan ne la compte qu'à partir d'aujourd'hui (les coches d'avant sont sous l'ancienne)
+      if(list[idx].b !== t.b){ t.k = newKey(kid, t.b, label, list, idx); t.c = todayStr; }
+      list[idx] = t;
     }
     var json = JSON.stringify(list.map(pack));
     if(json.length > 7500){ flash("Trop de tâches pour " + kidName(kid) + " : retire-en d'abord une."); return; }
     S.setConfig(kid, "taches", json);
     flash("✓ « " + label + " » enregistrée pour " + kidName(kid) + ".");
-    ui.edit = null; ui.form = null;
+    closeForm();
     render();
   }
-  function removeTask(i){
-    var kid = ui.kid, list = ownList(kid), x = list[i];
-    if(!x) return;
+  function removeTask(ref){
+    var kid = ui.kid, list = ownList(kid), i = findTask(list, ref), x = i === -1 ? null : list[i];
+    if(!x){ flash("Cette tâche vient d'être modifiée ou retirée sur un autre appareil."); return; }
     list.splice(i, 1);
     S.setConfig(kid, "taches", JSON.stringify(list.map(pack)));
     flash("« " + x.l + " » retirée des tâches de " + kidName(kid) + ".");
-    if(ui.edit === i){ ui.edit = null; ui.form = null; }
+    if(editing(x)) closeForm();
   }
   function renderTasks(){
     var box = $("tasks"), kid = ui.kid;
@@ -545,22 +569,23 @@
         nm.appendChild(el("small", null, when(x)));
         if(x.n) nm.appendChild(el("small", null, x.n));
         row.appendChild(nm);
-        row.appendChild(btn("✎", "sm ghost", function(){ openForm(i); }));
+        row.appendChild(btn("✎", "sm ghost", function(){ openForm(x); }));
         var key = "rm:" + kid + ":" + x.b + ":" + x.k, armed = ui.confirm === key;
         var rm = el("button", "x" + (armed ? " armed" : ""), armed ? "Retirer ?" : "✕"); rm.type = "button";
-        rm.onclick = function(){ twoTap(key, function(){ removeTask(i); }); };
+        rm.onclick = function(){ twoTap(key, function(){ removeTask({b: x.b, k: x.k}); }); };
         row.appendChild(rm);
         box.appendChild(row);
-        if(ui.edit === i && ui.form) box.appendChild(taskForm());
+        if(editing(x) && ui.form) box.appendChild(taskForm());
       });
     });
     if(!list.length) box.appendChild(el("div", "empty", "Aucune tâche propre à " + kidName(kid) + " pour l'instant."));
+    if(ui.edit && ui.edit !== "new" && findTask(list, ui.edit) === -1) closeForm();   // retirée sur l'autre appareil pendant qu'on la modifiait
     if(ui.edit === "new" && ui.form) box.appendChild(taskForm());
     else box.appendChild(btn("➕ Ajouter une tâche à " + kidName(kid), "ok wide", function(){ openForm("new"); }));
     if(has(S.getGroup("config", kid), "taches")){
       var key = "tasksreset:" + kid, armed = ui.confirm === key;
       box.appendChild(btn(armed ? "Appuie encore pour revenir aux tâches de départ" : "Revenir aux tâches de départ", "ghost", function(){
-        twoTap(key, function(){ S.setConfig(kid, "taches", null); ui.edit = null; ui.form = null; flash("Tâches de " + kidName(kid) + " : celles de départ."); });
+        twoTap(key, function(){ S.setConfig(kid, "taches", null); closeForm(); flash("Tâches de " + kidName(kid) + " : celles de départ."); });
       }));
     }
   }
