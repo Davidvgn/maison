@@ -284,15 +284,24 @@
     return (b && has(b, task)) ? b[task] : null;
   }
 
-  // Écriture : mise en file + envoi
-  function enqueue(path, v){
-    var q = readQ(), out = [];
-    for(var i = 0; i < q.length; i++){ if(q[i].p !== path) out.push(q[i]); }
-    out.push({p: path, v: v == null ? null : v, t: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)});
+  // Écriture : mise en file + envoi.
+  // base (facultatif) : la valeur lue dans la base au moment où la page a calculé la nouvelle (réglages, bilan) ;
+  // l'écriture ne part que si la base a encore cette valeur (voir send), sinon elle est abandonnée et signalée :
+  // un réglage fait sans réseau, renvoyé des heures plus tard, n'écrase pas ce que l'autre parent a changé entre-temps.
+  function enqueue(path, v, base){
+    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base;
+    for(i = 0; i < q.length; i++){
+      if(q[i].p !== path){ out.push(q[i]); continue; }
+      if(cas && q[i].cas) b = q[i].b;   // une écriture déjà en attente : la valeur de départ reste celle de la base, pas la sienne
+    }
+    var op = {p: path, v: v == null ? null : v, t: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)};
+    if(cas){ op.cas = 1; op.b = b; }
+    out.push(op);
     writeQ(out);
     notify();
     flush();
   }
+  var conflicts = [];   // écritures abandonnées : la base avait changé entre-temps (la page le dit)
   function set(p, kid, task, v){
     if(!canAccess(kid)) return;
     enqueue(p + "/" + kid + "/" + task, v);
@@ -341,13 +350,13 @@
     attempt(false);
   }
   // Réglages (/config) et bilan (/bilan) : réservés aux parents par les droits de la base
-  function setConfig(group, id, v){
+  function setConfig(group, id, v, base){
     if(!signedIn()) return;
-    enqueue("config/" + group + "/" + id, v);
+    enqueue("config/" + group + "/" + id, v, base);
   }
-  function setBilan(group, id, v){
+  function setBilan(group, id, v, base){
     if(!signedIn()) return;
-    enqueue("bilan/" + group + "/" + id, v);
+    enqueue("bilan/" + group + "/" + id, v, base);
   }
   // Noms des groupes d'une racine annexe (ex. les jours de /extra), y compris ce que cet appareil vient d'écrire
   function groups(root){
@@ -411,7 +420,7 @@
     if(kept.length !== pending.length){ writeQ(kept); notify(); }
     if(!pending.length) return;
     var h = pending[0];
-    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq};
+    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined};
     send(inflight);
   }
   // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps)
@@ -436,12 +445,30 @@
     } else if((remoteSeq[op.p] || 0) === op.seq) treeSet(segs, op.v);
     localAt[op.p] = {t: Date.now(), v: op.v};
   }
+  function sameValue(a, b){ return (a == null && b == null) || a === b; }
   function send(op){
     withToken(function(err, tok){
       if(inflight !== op) return;
       if(err){ inflight = null; if(err !== "out") scheduleRetry(); notify(); return; }
       var del = op.v == null;
       var root = isAux(op.p.split("/")[0]) ? "/" : "/done/";
+      if(op.cas && !op.checked){
+        // écriture conditionnée : on relit d'abord la base ; si elle a changé depuis la lecture de la page, on abandonne
+        req("GET", DB + root + op.p + ".json?auth=" + encodeURIComponent(tok), null, null, 15000, function(st, j){
+          if(inflight !== op) return;
+          if(st === 200){
+            if(!sameValue(j, op.b)){ inflight = null; sent(op, false); conflicts.push(op.p); notify(); flush(); return; }
+            op.checked = true; send(op);
+          } else if((st === 401 || st === 403) && !op.retried){
+            op.retried = true; dropToken(); send(op);
+          } else if(st === 401 || st === 403){
+            inflight = null; sent(op, false); notify(); checkRole(); flush();
+          } else {
+            inflight = null; netDown = true; notify(); scheduleRetry();
+          }
+        });
+        return;
+      }
       var url = DB + root + op.p + ".json?" + (del ? "" : "print=silent&") + "auth=" + encodeURIComponent(tok);
       req(del ? "DELETE" : "PUT", url, del ? null : JSON.stringify(op.v), "application/json", 15000, function(st){
         if(inflight !== op) return;
@@ -537,6 +564,7 @@
     this.es = null; this.timer = null; this.renew = null;
     this.gen = 0; this.fails = 0; this.denials = 0; this.gotData = false; this.lastSeen = 0;
     this.fresh = false;   // a reçu l'état de la base depuis son dernier (re)démarrage (la copie de l'appareil ne compte pas)
+    this.waitStart = 0;   // depuis quand ce flux attend la base, page visible (0 = il l'a, ou la page est masquée)
     this.usePoll = !window.EventSource || pollRemembered();
     this.stopped = false; this.cancelled = false;
   }
@@ -547,6 +575,7 @@
     // flux relancé : ce qu'on a peut avoir changé dans la base entre-temps (sauf l'interrogation régulière, toutes les 20 s)
     if(!(s.usePoll && s.fresh && Date.now() - s.lastSeen < 30000)) s.fresh = false;
     if(hidden()) return;                    // écran masqué : wake() rouvrira
+    if(!s.fresh && !s.waitStart) s.waitStart = Date.now();
     var g = s.gen;                          // tout appel plus récent à start()/clear() rend celui-ci caduc
     withToken(function(err, tok){
       if(s.stopped || g !== s.gen) return;
@@ -564,7 +593,7 @@
           var m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
           if(!m) return;
           if(!s.gotData){ s.gotData = true; rememberPoll(false); }
-          s.fails = 0; netDown = false; s.fresh = true;
+          s.fails = 0; netDown = false; s.fresh = true; s.waitStart = 0;
           if(isAux(s.base[0])){ knownRoots[s.base[0]] = true; markSeen(s.base[0]); }
           applyAt(s.base, m.path, m.data, merge);
           notify();
@@ -590,6 +619,8 @@
       es.addEventListener("auth_revoked", function(){ if(!mine()) return; dropToken(); s.start(); });
       es.onerror = function(){
         if(!mine()) return;
+        s.fresh = false;   // coupure ou reconnexion : on attend de nouveau l'état de la base (renvoyé en entier à la reconnexion)
+        if(!s.waitStart) s.waitStart = Date.now();
         if(es.readyState === 2){            // refusé ou fermé pour de bon : on relance nous-mêmes
           s.clear(); s.fails++;
           if(light(s)){        // l'espace annexe seul en erreur : ce n'est pas un problème de jeton ni de droits du compte
@@ -617,7 +648,7 @@
     req("GET", DB + s.path + ".json?auth=" + encodeURIComponent(tok), null, null, 15000, function(st, j){
       if(s.stopped || g !== s.gen) return;
       if(st === 200){
-        s.fails = 0; s.gotData = true; s.lastSeen = Date.now(); netDown = false; s.fresh = true;
+        s.fails = 0; s.gotData = true; s.lastSeen = Date.now(); netDown = false; s.fresh = true; s.waitStart = 0;
         if(s.esFailed && !light(s)){ rememberPoll(true); s.esFailed = false; }   // le réseau marche mais pas EventSource : on s'en souvient
         s.denials = 0;
         // la maison : le flux en direct a pu échouer parce que les droits n'étaient pas encore publiés, pas parce qu'EventSource est cassé : on le retente
@@ -627,12 +658,13 @@
       }
       else if(st === 401 || st === 403){
         s.esFailed = false;   // un refus de la base prouve que le souci n'est pas EventSource
+        s.fresh = false; if(!s.waitStart) s.waitStart = Date.now();
         s.fails++;
         if(isAux(s.base[0])){ s.denials++; auxFailed(s); }
         if(light(s)) notify();
         else { if(!isAux(s.base[0]) || s.fails <= 2) dropToken(); if(s.fails >= 2) checkRole(); }
       }
-      else { s.fails++; if(!light(s)) netDown = true; notify(); }
+      else { s.fails++; s.fresh = false; if(!s.waitStart) s.waitStart = Date.now(); if(!light(s)) netDown = true; notify(); }
       s.timer = setTimeout(function(){ s.timer = null; s.start(); }, st === 200 ? 20000 : s.delay());
     });
   };
@@ -712,7 +744,11 @@
   }
 
   // ---- Écran masqué / rallumé, réseau revenu, autre onglet ----
-  function sleep(){ for(var i = 0; i < streams.length; i++){ streams[i].clear(); streams[i].fresh = false; } }   // au réveil, on attend la base
+  function sleep(){ for(var i = 0; i < streams.length; i++){ streams[i].clear(); streams[i].fresh = false; streams[i].waitStart = 0; } }   // au réveil, on attend la base
+  function stale(){   // réseau perdu : plus rien n'est « à jour avec la base » tant qu'elle n'a pas répondu de nouveau
+    for(var i = 0; i < streams.length; i++){ if(streams[i].fresh){ streams[i].fresh = false; if(!hidden()) streams[i].waitStart = Date.now(); } }
+    notify();
+  }
   var lastRoleCheck = 0;
   function recheckIfDenied(){
     if(denied && signedIn() && Date.now() - lastRoleCheck > 20000){ lastRoleCheck = Date.now(); checkRole(); }
@@ -732,6 +768,7 @@
       document.addEventListener("visibilitychange", function(){ if(hidden()) sleep(); else wake(); });
       window.addEventListener("pagehide", sleep);
       window.addEventListener("pageshow", function(e){ if(e && e.persisted){ location.reload(); return; } wake(); });
+      window.addEventListener("offline", stale);
       window.addEventListener("online", function(){
         netDown = false; retryDelay = 3000; flush(); recheckIfDenied();
         if(signedIn() && !denied){ for(var i = 0; i < streams.length; i++) streams[i].start(); }
@@ -796,9 +833,24 @@
     // Reçu de la base depuis l'ouverture ou le réveil de la page (pas seulement la copie de l'appareil) :
     // à attendre avant de réécrire un réglage d'après ce qu'on lit (argent de poche, sport, bilan…)
     fresh: function(root){
-      for(var i = 0; i < streams.length; i++){ if(streams[i].base[0] === root && streams[i].base.length === 1 && streams[i].fresh) return true; }
+      if(netDown || navigator.onLine === false) return false;
+      for(var i = 0; i < streams.length; i++){
+        var s = streams[i];
+        // flux en direct : il faut aussi un signe de vie récent (la base en envoie toutes les 30 s)
+        if(s.base[0] === root && s.base.length === 1 && s.fresh && (s.usePoll || Date.now() - s.lastSeen < 65000)) return true;
+      }
       return false;
     },
+    // Depuis combien de temps la page attend l'état de la base pour cet espace (0 = elle l'a ; -1 = aucun flux)
+    waiting: function(root){
+      if(this.fresh(root)) return 0;
+      for(var i = 0; i < streams.length; i++){
+        if(streams[i].base[0] === root && streams[i].base.length === 1) return streams[i].waitStart ? Date.now() - streams[i].waitStart : 0;
+      }
+      return -1;
+    },
+    // Écritures abandonnées parce que la base avait changé entre-temps (chemins), vidées à la lecture
+    takeConflicts: function(){ var c = conflicts; conflicts = []; return c; },
     seenAt: seenAt,
     watch: watch,
     state: state,

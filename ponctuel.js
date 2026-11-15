@@ -463,12 +463,18 @@
       });
     });
   }
-  // Les jours passés depuis plus de 15 jours sont effacés (la page les ignore déjà)
+  // Les jours passés depuis plus de 15 jours sont effacés (la page les ignore déjà).
+  // Jamais sur la tablette partagée (la page s'ouvre sous le verrou : un enfant qui avance la date ne doit rien effacer),
+  // seulement d'après la base, et jamais à moins de 15 jours du jour le plus récent (appareil dont la date est en avance).
   function prune(){
-    if(pruned || !S.known("extra")) return;
+    if(pruned || marked || !S.fresh("extra")) return;
     pruned = true;
-    var limit = C.ymd(addDaysTo(today, -15)), days = S.groups("extra");
-    days.forEach(function(d){ if(/^\d\d\d\d-\d\d-\d\d$/.test(d) && d < limit) S.clearExtra(d); });
+    var days = S.groups("extra").filter(function(d){ return /^\d\d\d\d-\d\d-\d\d$/.test(d); }), limit = C.ymd(addDaysTo(today, -15));
+    if(days.length){
+      var newest = days[days.length - 1], cap = C.ymd(addDaysTo(parseDay(newest), -15));   // groups() est trié
+      if(cap < limit) limit = cap;
+    }
+    days.forEach(function(d){ if(d < limit) S.clearExtra(d); });
   }
 
   // ---- Les tâches gardées : renommer, supprimer (comme « Tous les articles » des courses) ----

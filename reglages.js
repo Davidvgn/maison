@@ -90,7 +90,7 @@
   app.style.display = "block";
 
   // ---- État de l'écran ----
-  var today = new Date(), todayStr = C.ymd(today), startedAt = Date.now();
+  var today = new Date(), todayStr = C.ymd(today);
   var KID_K = "maison:reglages:kid";
   var ui = {kid: "jeremy", banDays: {}, banKids: {}, banMotif: "", banTouched: false, confirm: null,
             money: null, sport: null, sportKid: null, edit: null, form: null, code: null};
@@ -126,13 +126,16 @@
   }
   // Avant de réécrire un réglage d'après ce qu'on lit : il faut l'état de la base, pas seulement la copie de l'appareil
   // (sinon on écraserait ce que l'autre parent vient de changer)
+  var WAIT_MSG = "Mise à jour depuis la base… réessaie dans un instant.";
+  // la page attend la base depuis plus de 8 s, page visible (sync.js compte depuis l'ouverture ou le retour de la page)
+  function waitLong(root){ var w = S.waiting(root); return w < 0 || w > 8000; }
   function needFresh(root){
     if(S.fresh(root)) return true;
-    flash(Date.now() - startedAt > 8000 ? "Pas de réseau : les réglages se modifient avec du réseau." : "Mise à jour depuis la base… réessaie dans un instant.");
+    flash(waitLong(root) ? "Pas de réseau : les réglages se modifient avec du réseau." : WAIT_MSG);
     return false;
   }
-  function loading(box, what){
-    box.appendChild(el("div", "empty", Date.now() - startedAt > 8000
+  function loading(box, what, root){
+    box.appendChild(el("div", "empty", waitLong(root || "config")
       ? "Impossible de charger " + what + " pour l'instant (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
       : "Chargement…"));
   }
@@ -232,7 +235,7 @@
     }
   }
   function addBan(){
-    if(!S.known("config")){ flash(Date.now() - startedAt > 8000 ? "Impossible d'enregistrer : pas de réseau, ou règle /config pas publiée (FIREBASE.md, étape 6)." : "Les réglages ne sont pas encore chargés : réessaie dans un instant."); return; }
+    if(!S.known("config")){ flash(waitLong("config") ? "Impossible d'enregistrer : pas de réseau, ou règle /config pas publiée (FIREBASE.md, étape 6)." : "Les réglages ne sont pas encore chargés : réessaie dans un instant."); return; }
     var days = keys(ui.banDays).filter(function(d){ return d >= todayStr; }).sort(), kids = KIDS.filter(function(k){ return ui.banKids[k]; });
     var motif = clean(ui.banMotif, 60);
     if(!days.length){ flash("Choisis au moins un jour."); return; }
@@ -242,11 +245,20 @@
     ui.banMotif = ""; ui.banKids = {}; ui.banDays = {}; ui.banDays[todayStr] = 1; ui.banTouched = false;
     render();
   }
-  // Les journées sans écran passées depuis plus de 15 jours sont effacées (elles ne servent plus à rien)
+  // Les journées sans écran passées depuis plus de 15 jours sont effacées (elles ne servent plus à rien).
+  // Jamais sur la tablette partagée (la page s'ouvre sous le verrou : un enfant qui avance la date ne doit rien effacer),
+  // seulement d'après la base, et jamais à moins de 15 jours de la plus récente (appareil dont la date est en avance).
   function prune(){
-    if(pruned || !S.known("config")) return;
+    if(pruned || marked || !S.fresh("config")) return;
     pruned = true;
-    var limit = C.ymd(addDaysTo(today, -15)).replace(/-/g, ""), g = S.getGroup("config", "ecran"), k;
+    var g = S.getGroup("config", "ecran"), k, newest = "", limit;
+    for(k in g){ if(has(g, k) && /^\d{8}/.test(k) && k.slice(0, 8) > newest) newest = k.slice(0, 8); }
+    limit = C.ymd(addDaysTo(today, -15)).replace(/-/g, "");
+    if(newest){
+      var n = new Date(+newest.slice(0, 4), +newest.slice(4, 6) - 1, +newest.slice(6, 8));
+      var cap = C.ymd(addDaysTo(n, -15)).replace(/-/g, "");
+      if(cap < limit) limit = cap;
+    }
     for(k in g){ if(has(g, k) && /^\d{8}/.test(k) && k.slice(0, 8) < limit) S.setConfig("ecran", k, null); }
   }
 
@@ -262,7 +274,7 @@
     box.appendChild(el("h2", null, "💰 Argent de poche"));
     box.appendChild(el("div", "sh-sub", "Sert au bilan de la semaine : chaque tâche obligatoire non faite retire sa part, soit l'argent de poche de la semaine divisé par le nombre de tâches obligatoires de la semaine."));
     // le formulaire part de la base (pas de la copie de l'appareil, peut-être ancienne)
-    if(!S.fresh("bilan")){ loading(box, "l'argent de poche"); return; }
+    if(!S.fresh("bilan")){ loading(box, "l'argent de poche", "bilan"); return; }
     // pas encore touché : il suit la base (l'autre parent a pu changer un montant)
     if(!ui.money || (!ui.moneyDirty && ui.moneySrc !== moneyRaw())){
       ui.money = {}; ui.moneyStart = {}; ui.moneySrc = moneyRaw(); ui.moneyDirty = false;
@@ -295,19 +307,21 @@
     // on vérifie les montants avant d'en écrire un seul : un montant mal tapé n'efface rien.
     // On n'écrit que ce que ce parent a changé ici : un montant changé sur l'autre appareil n'est pas écrasé.
     KIDS.forEach(function(k){
-      var m = ui.money[k], s = ui.moneyStart[k];
+      var m = ui.money[k], s = ui.moneyStart[k], now = moneyOf(k);
       if(m.amount === s.amount && m.per === s.per){ out[k] = undefined; return; }
-      var a = String(m.amount == null ? "" : m.amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
+      // le montant OU la période changé ici, l'autre champ tel qu'il est dans la base (l'autre parent a pu le changer)
+      var amount = m.amount !== s.amount ? m.amount : now.amount, per = m.per !== s.per ? m.per : now.per;
+      var a = String(amount == null ? "" : amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
       if(a === "" || /^0+([.]0*)?$/.test(a)){ out[k] = null; return; }
       var n = Math.round(parseFloat(a) * 100) / 100;
       if(!/^\d+([.]\d*)?$/.test(a) || isNaN(n) || n > 500){ bad.push(kidName(k)); return; }
-      out[k] = String(n) + "|" + (m.per === "mois" ? "mois" : "semaine");
+      out[k] = String(n) + "|" + (per === "mois" ? "mois" : "semaine");
     });
     if(bad.length){ flash("Montant à revoir pour " + bad.join(", ") + " (un nombre entre 0 et 500, ex. 7,50) : rien n'a été enregistré."); return; }
     KIDS.forEach(function(k){
       if(out[k] === undefined) return;
-      if(out[k] === null){ if(has(cur, k)){ S.setBilan("argent", k, null); changed++; } }
-      else if(cur[k] !== out[k]){ S.setBilan("argent", k, out[k]); changed++; }
+      if(out[k] === null){ if(has(cur, k)){ S.setBilan("argent", k, null, cur[k]); changed++; } }
+      else if(cur[k] !== out[k]){ S.setBilan("argent", k, out[k], has(cur, k) ? cur[k] : null); changed++; }
     });
     flash(changed ? "✓ Argent de poche enregistré." : "Rien n'a changé.");
     ui.money = null;
@@ -400,7 +414,7 @@
       var key = "sportreset:" + kid, armed = ui.confirm === key;
       box.appendChild(btn(armed ? "Appuie encore pour revenir au réglage de départ" : "Revenir au réglage de départ", "ghost", function(){
         if(!needFresh("config")) return;
-        twoTap(key, function(){ S.setConfig(kid, "sport", null); ui.sport = null; flash("Sport de " + kidName(kid) + " : réglage de départ."); });
+        twoTap(key, function(){ S.setConfig(kid, "sport", null, sportRaw(kid) || null); ui.sport = null; flash("Sport de " + kidName(kid) + " : réglage de départ."); });
       }));
     }
   }
@@ -424,7 +438,7 @@
     });
     if(!sameSport(f.days.slice().sort(weekOrder), start.days.slice().sort(weekOrder))) out.days = f.days.slice();
     out.days = out.days.slice().sort(weekOrder);
-    S.setConfig(ui.kid, "sport", JSON.stringify(out));
+    S.setConfig(ui.kid, "sport", JSON.stringify(out), sportRaw(ui.kid) || null);
     flash("✓ Sport de " + kidName(ui.kid) + " enregistré : " + preview(out) + ".");
     ui.sport = null;
     render();
@@ -585,7 +599,7 @@
     }
     var json = JSON.stringify(list.map(pack));
     if(json.length > 7500){ flash("Trop de tâches pour " + kidName(kid) + " : retire-en d'abord une."); return; }
-    S.setConfig(kid, "taches", json);
+    S.setConfig(kid, "taches", json, S.getGroup("config", kid).taches || null);
     flash("✓ « " + label + " » enregistrée pour " + kidName(kid) + ".");
     closeForm();
     render();
@@ -595,7 +609,7 @@
     var kid = ui.kid, list = ownList(kid), i = findTask(list, ref), x = i === -1 ? null : list[i];
     if(!x){ flash("Cette tâche vient d'être modifiée ou retirée sur un autre appareil."); return; }
     list.splice(i, 1);
-    S.setConfig(kid, "taches", JSON.stringify(list.map(pack)));
+    S.setConfig(kid, "taches", JSON.stringify(list.map(pack)), S.getGroup("config", kid).taches || null);
     flash("« " + x.l + " » retirée des tâches de " + kidName(kid) + ".");
     if(ui.edit && ui.edit !== "new") closeForm();   // les rangs ont pu bouger : on ne garde pas un formulaire ouvert sur une autre tâche
   }
@@ -636,7 +650,7 @@
       var key = "tasksreset:" + kid, armed = ui.confirm === key;
       box.appendChild(btn(armed ? "Appuie encore pour revenir aux tâches de départ" : "Revenir aux tâches de départ", "ghost", function(){
         if(!needFresh("config")) return;
-        twoTap(key, function(){ S.setConfig(kid, "taches", null); closeForm(); flash("Tâches de " + kidName(kid) + " : celles de départ."); });
+        twoTap(key, function(){ S.setConfig(kid, "taches", null, S.getGroup("config", kid).taches || null); closeForm(); flash("Tâches de " + kidName(kid) + " : celles de départ."); });
       }));
     }
   }
@@ -647,7 +661,7 @@
     if(!needFresh("config")) return;
     var h = hiddenOf(kid).filter(function(x){ return x !== id; });
     if(on) h.push(id);
-    S.setConfig(kid, "cachees", h.length ? JSON.stringify(h) : null);
+    S.setConfig(kid, "cachees", h.length ? JSON.stringify(h) : null, S.getGroup("config", kid).cachees || null);
     render();
   }
   function renderCommon(){
@@ -730,7 +744,18 @@
     renderStatus();
     renderBan(); renderMoney(); renderKidbar(); renderSport(); renderTasks(); renderCommon(); renderDevice();
   }
+  function whatOf(path){
+    var s = String(path).split("/"), who = kidName(s[s.length - 1]);
+    if(s[0] === "config" && s[2] === "sport") return "le sport de " + kidName(s[1]);
+    if(s[0] === "config" && s[2] === "taches") return "les tâches de " + kidName(s[1]);
+    if(s[0] === "config" && s[2] === "cachees") return "les tâches masquées de " + kidName(s[1]);
+    if(s[0] === "bilan" && s[1] === "argent") return "l'argent de poche de " + who;
+    return "un réglage";
+  }
   function onChange(){
+    var lost = S.takeConflicts ? S.takeConflicts() : [];
+    if(lost.length) flash("Changé sur un autre appareil entre-temps : " + lost.map(whatOf).join(", ") + ". Ta modification n'a pas été enregistrée : vérifie et refais-la si besoin.");
+    else if(flashText === WAIT_MSG && S.fresh("config") && S.fresh("bilan")){ flashText = ""; }
     renderStatus();
     prune();
     if(typing()){ pendingRender = true; return; }   // on ne redessine pas sous les doigts de quelqu'un qui écrit
@@ -743,7 +768,9 @@
   // page restée ouverte la nuit : « aujourd'hui » doit changer (pas sous les doigts de quelqu'un qui écrit)
   setInterval(function(){
     if(C.ymd(new Date()) !== todayStr && !typing()){ location.reload(); return; }
+    if(document.hidden) return;   // page masquée : rien à redessiner (l'attente de la base ne compte qu'à l'écran)
     renderStatus();
     if((!S.fresh("config") || !S.fresh("bilan")) && !typing()) render();   // « Chargement… », puis la base, ou le message d'erreur
   }, 3000);
+  document.addEventListener("visibilitychange", function(){ if(!typing()) render(); });   // retour : « Chargement… » tant que la base n'a pas répondu
 })();

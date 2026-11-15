@@ -52,7 +52,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
 </script>
 </head>
 <body>
-<div class="sp-head" id="head"><div class="sp-back" id="back" onclick="location.href='index.html'">← Retour</div><h1 id="title">Mon sport</h1></div>
+<div class="sp-head" id="head"><div class="sp-back" id="back" onclick="var m=/[?&amp;]back=([A-Za-z0-9_.\-]+\.html)/.exec(location.search);location.href=m?m[1]:'index.html'">← Retour</div><h1 id="title">Mon sport</h1></div>
 <div id="steps"><p>Chargement… Si rien ne s'affiche, recharge la page.</p></div>
 <button id="finish">J'ai tout fait ✅</button>
 <div id="left"></div>
@@ -68,6 +68,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
     r.type="button"; r.textContent="Recharger"; r.onclick=function(){ location.reload(); };
     r.style.cssText="border:none;border-radius:10px;padding:10px 14px;font-weight:800;font-size:1rem;background:#fff;color:#d6392d;margin-right:12px;";
     h.href="index.html"; h.textContent="Accueil"; h.style.cssText="color:#fff;font-weight:800;";
+    h.onclick=function(e){ if(e&&e.preventDefault) e.preventDefault(); location.href="index.html"; };   // reste dans l'app d'écran d'accueil (vieil iOS)
     b.appendChild(tx); b.appendChild(r); b.appendChild(h); document.body.appendChild(b);
     setTimeout(function(){ location.reload(); }, 60000);   // tablette ou téléphone resté allumé : nouvel essai tout seul
     document.addEventListener("visibilitychange", function(){ if(!document.hidden) location.reload(); });

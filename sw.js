@@ -39,6 +39,8 @@ var REFRESH = 600000;   // la copie complète est revérifiée au plus toutes le
 var lastFail = 0, lastRefresh = 0, refreshing = null;
 var BASE = self.registration.scope;   // https://davidvgn.github.io/maison/
 var MARK = BASE + "__copie-revue";    // heure de la dernière revérification réussie, gardée avec la copie (le service s'arrête souvent)
+var FAILED = BASE + "__echec";        // heure du dernier script qui n'a pas pu venir du site (voir failedRecently)
+var AFTER_FAIL = 180000;             // après un tel échec, les pages s'ouvrent depuis la copie pendant 3 min
 
 // Une page = une copie : « liam.html?t=… », « liam.html » et « ./ » (pour index.html) sont rangés ensemble
 function keyOf(url){
@@ -140,6 +142,19 @@ function remember(id, from){
   while(order.length > 50) delete origins[order.shift()];
 }
 
+// Après un script qui n'a pas pu venir du site (réseau qui sert la page mais pas les scripts), le rechargement
+// (bouton « Recharger » ou nouvel essai automatique) doit ouvrir la copie, même si le service a été arrêté entre-temps
+// et a oublié lastFail : l'heure de l'échec est gardée avec la copie.
+function noteFailure(){
+  lastFail = Date.now();
+  return caches.open(CACHE).then(function(cache){ return cache.put(FAILED, new Response(String(lastFail))); }).then(null, function(){});
+}
+function failedRecently(){
+  return caches.open(CACHE).then(function(cache){ return cache.match(FAILED); })
+    .then(function(r){ return r ? r.text() : "0"; })
+    .then(function(t){ var d = Date.now() - (parseInt(t, 10) || 0); return d >= 0 && d < AFTER_FAIL; }, function(){ return false; });
+}
+
 function answer(e, done){
   var req = e.request, nav = req.mode === "navigate", from = nav ? null : origins[e.clientId];
   if(from === "copie"){
@@ -150,9 +165,12 @@ function answer(e, done){
   if(from === "echec") return Promise.resolve(Response.error());   // la page a déjà un script en échec : elle propose de recharger, sans attendre
   if(from === "site"){
     // la page vient du site : ses scripts aussi, ou un échec net (la page dit alors « recharge »), jamais la copie
-    return fromNetwork(req, LONG).then(null, function(){ lastFail = Date.now(); remember(e.clientId, "echec"); return Response.error(); });
+    return fromNetwork(req, LONG).then(null, function(){ remember(e.clientId, "echec"); return noteFailure().then(function(){ return Response.error(); }); });
   }
-  var offline = (self.navigator && self.navigator.onLine === false) || (Date.now() - lastFail < QUIET);
+  var quick = (self.navigator && self.navigator.onLine === false) || (Date.now() - lastFail < QUIET);
+  return (quick || !nav ? Promise.resolve(quick) : failedRecently()).then(function(offline){ return route(e, req, nav, offline, done); });
+}
+function route(e, req, nav, offline, done){
   if(offline){
     return fromCache(req).then(function(hit){
       if(hit){ if(nav) remember(e.resultingClientId, "copie"); done(); return hit; }

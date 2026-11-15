@@ -83,7 +83,7 @@
   app.style.display = "block";
 
   // ---- La semaine affichée (du lundi au dimanche) ----
-  var now = C.now(), todayStr = C.ymd(now), waitSince = 0;
+  var now = C.now(), todayStr = C.ymd(now);
   function noon(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0); }
   function addDays(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12, 0, 0); }
   function mondayOf(d){ var x = noon(d); return addDays(x, -((x.getDay() + 6) % 7)); }
@@ -157,14 +157,25 @@
     return {p: (d.p instanceof Array) ? d.p.slice() : [], j: (d.j instanceof Array) ? d.j.slice() : [], x: !!d.x,
             ok: (d.ok && typeof d.ok === "object") ? d.ok : null};
   }
+  // Au moment de l'appui (pas seulement au dessin) : les décisions doivent venir de la base, pas de la copie de l'appareil
+  function canWrite(){
+    if(S.fresh("bilan") && S.known("config") && S.known("extra")) return true;
+    flash("Mise à jour depuis la base… réessaie dans un instant.");
+    render();
+    return false;
+  }
+  // Écrit les décisions d'un enfant pour la semaine ; false (rien d'écrit) si la base n'est pas encore là.
+  // L'écriture ne part que si la base a encore la valeur lue ici (sinon elle est abandonnée et la page le dit).
   function saveDecisions(kid, d){
-    var o = {};
+    if(!canWrite()) return false;
+    var o = {}, base = S.getGroup("bilan", weekKey())[kid];
     if(d.p.length) o.p = d.p;
     if(d.j.length) o.j = d.j;
     if(d.x) o.x = 1;
     if(d.ok) o.ok = d.ok;
     var txt = JSON.stringify(o);
-    S.setBilan(weekKey(), kid, txt === "{}" ? null : txt);
+    S.setBilan(weekKey(), kid, txt === "{}" ? null : txt, base == null ? null : base);
+    return true;
   }
   function toggleIn(list, v){ var i = list.indexOf(v); if(i === -1) list.push(v); else list.splice(i, 1); }
 
@@ -291,7 +302,7 @@
     body.appendChild(ml);
     if(r.money && r.req && (r.missed.length || dec.x)){
       body.appendChild(btn(dec.x ? "Remettre la retenue" : "Pas de retenue cette semaine", "sm ghost", function(){
-        var d = decisions(kid); d.x = !d.x; saveDecisions(kid, d); render();
+        var d = decisions(kid); d.x = !d.x; if(saveDecisions(kid, d)) render();
       }));
     }
 
@@ -303,7 +314,7 @@
       else if(info.state === "skip"){
         c = el("div", "d skip", txt + "\nnon compté");
         c.title = "Appuie pour recompter ce jour";
-        c.onclick = function(){ var d = decisions(kid); toggleIn(d.j, info.ymd); saveDecisions(kid, d); flash(dayLabel(info.ymd) + " : compté de nouveau pour " + cfg.name + "."); render(); };
+        c.onclick = function(){ var d = decisions(kid); toggleIn(d.j, info.ymd); if(!saveDecisions(kid, d)) return; flash(dayLabel(info.ymd) + " : compté de nouveau pour " + cfg.name + "."); render(); };
         c.style.cursor = "pointer";
       }
       else c = el("div", "d " + info.state, txt + "\n" + info.done + "/" + info.req);
@@ -324,12 +335,12 @@
         if(day !== "WE"){
           var key = "skip:" + kid + ":" + day, armed = ui.confirm === key;
           hd.appendChild(btn(armed ? "Appuie encore : ne pas compter ce jour" : "Ne pas compter ce jour", "sm ghost", function(){
-            twoTap(key, function(){ var d = decisions(kid); if(d.j.indexOf(day) === -1) d.j.push(day); saveDecisions(kid, d); flash(dayLabel(day) + " n'est plus compté pour " + cfg.name + " (appuie sur le jour, plus haut, pour le recompter)."); });
+            twoTap(key, function(){ var d = decisions(kid); if(d.j.indexOf(day) === -1) d.j.push(day); if(saveDecisions(kid, d)) flash(dayLabel(day) + " n'est plus compté pour " + cfg.name + " (appuie sur le jour, plus haut, pour le recompter)."); });
           }));
         }
         body.appendChild(hd);
         byDay[day].forEach(function(m){
-          body.appendChild(taskRow(m, "miss", "Pardonner", function(){ var d = decisions(kid); if(d.p.indexOf(m.key) === -1) d.p.push(m.key); saveDecisions(kid, d); render(); }));
+          body.appendChild(taskRow(m, "miss", "Pardonner", function(){ var d = decisions(kid); if(d.p.indexOf(m.key) === -1) d.p.push(m.key); if(saveDecisions(kid, d)) render(); }));
         });
       });
     }
@@ -339,7 +350,7 @@
       body.appendChild(btn((open ? "▲ " : "▼ ") + "Pardonnées (" + r.forgiven.length + ")", "ghost wide", function(){ ui.open[kid] = !open; render(); }));
       if(open){
         r.forgiven.forEach(function(m){
-          var row = taskRow(m, "forgiven", "Annuler", function(){ var d = decisions(kid); toggleIn(d.p, m.key); saveDecisions(kid, d); render(); });
+          var row = taskRow(m, "forgiven", "Annuler", function(){ var d = decisions(kid); toggleIn(d.p, m.key); if(saveDecisions(kid, d)) render(); });
           row.querySelector(".nm").appendChild(el("small", null, dayLabel(m.day)));
           body.appendChild(row);
         });
@@ -361,7 +372,7 @@
         body.appendChild(btn("✓ Noter comme réglé : " + euros(r.give), "ok", function(){
           var d = decisions(kid), n = new Date();
           d.ok = {t: C.ymd(n) + " " + C.pad2(n.getHours()) + ":" + C.pad2(n.getMinutes()), a: r.give, r: r.cut, n: r.missed.length, q: r.req};
-          saveDecisions(kid, d);
+          if(!saveDecisions(kid, d)) return;
           flash("✓ Bilan de " + cfg.name + " réglé : " + euros(r.give) + ".");
           render();
         }));
@@ -385,13 +396,12 @@
     // les décisions déjà prises (/bilan) doivent venir de la base, pas de la copie de l'appareil, avant tout bouton :
     // sinon un pardon noté sur l'autre téléphone serait écrasé (à l'ouverture comme au réveil de la page)
     if(!S.known("config") || !S.known("extra") || !S.fresh("bilan")){
-      if(!waitSince) waitSince = Date.now();   // depuis l'ouverture, ou depuis le réveil de la page
-      box.appendChild(el("div", "empty", Date.now() - waitSince > 8000
+      var w = S.waiting("bilan");   // depuis l'ouverture ou le retour de la page, page visible seulement (sync.js)
+      box.appendChild(el("div", "empty", (w < 0 || w > 8000)
         ? "Impossible de charger les réglages et les décisions de la semaine (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
         : "Chargement des réglages…"));
       return;
     }
-    waitSince = 0;
     KIDS.forEach(function(k){ if(K[k]) renderKid(k, box); });
     $("foot").textContent = "Comptent les tâches obligatoires des jours finis, et une seule fois les tâches « 1 fois ce week-end » quand le dimanche est fini. " +
       "Ne comptent pas : les facultatives, les tâches de la maison (lave-vaisselle, sèche-linge, étendage), aujourd'hui. " +
@@ -399,10 +409,18 @@
       "Les tâches ponctuelles ne sont gardées que 15 jours : au-delà, elles ne comptent plus.";
   }
 
-  S.watch([], [], function(){ if(!ui.loading) render(); else renderStatus(); }, ["config", "extra", "bilan"]);
+  S.watch([], [], function(){
+    var lost = S.takeConflicts ? S.takeConflicts() : [];
+    if(lost.length) flash("Le bilan a été changé sur un autre téléphone entre-temps (" + lost.map(function(p){ return kidName(String(p).split("/").pop()); }).join(", ") +
+      ") : ta décision n'a pas été enregistrée. Vérifie et refais-la si besoin.");
+    if(!ui.loading) render(); else renderStatus();
+  }, ["config", "extra", "bilan"]);
+  // page masquée puis revenue : les boutons disparaissent tout de suite, et reviennent quand la base a répondu
+  document.addEventListener("visibilitychange", function(){ if(!ui.loading) render(); });
   C.refreshVac(function(){ if(!ui.loading) render(); });   // vacances scolaires : changent la liste des jours d'école
   load();
   setInterval(function(){
+    if(document.hidden) return;
     renderStatus();
     if(!ui.loading && !ui.err && (!S.known("config") || !S.known("extra") || !S.fresh("bilan"))) render();   // « Chargement… » puis message d'erreur
   }, 3000);
