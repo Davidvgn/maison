@@ -57,13 +57,13 @@
     try{ t = JSON.parse(localStorage.getItem(TRIES_K) || "null"); }catch(e){}
     t = (t && typeof t === "object") ? t : {n: 0, until: 0};
     // horloge reculée : l'attente ne dépasse jamais 30 s à partir de maintenant (le parent n'est pas bloqué plus longtemps)
-    if(t.until && t.until - clock() > PAUSE) t.until = clock() + PAUSE;
+    if(t.until && t.until - clock() > PAUSE){ t.until = clock() + PAUSE; saveTries(t); }   // enregistrée : l'attente se décompte vraiment
     return t;
   }
   function saveTries(t){ try{ localStorage.setItem(TRIES_K, JSON.stringify(t)); }catch(e){} }
 
   // ---- L'écran du code (par-dessus la page, qui ne se voit pas tant que le code n'est pas tapé) ----
-  var box = null, typed = "", msgEl = null, dotsEl = null, unlocked = false, lastTouch = tick(), lastWall = clock(), onOk = null;
+  var box = null, typed = "", msgEl = null, dotsEl = null, unlocked = false, lastTouch = tick(), lastWall = clock(), onOk = null, mode = "lock";
   function el(tag, css, text){ var e = document.createElement(tag); if(css) e.style.cssText = css; if(text != null) e.textContent = text; return e; }
   function renderDots(){
     if(!dotsEl) return;
@@ -98,6 +98,7 @@
   // text : la phrase sous le titre ; cancel : bouton « Annuler » (confirmation) au lieu de « Retour » (page verrouillée)
   function show(text, cancel){
     if(box) hide();
+    mode = cancel ? "confirm" : "lock";
     typed = "";
     box = el("div", "position:fixed;left:0;top:0;right:0;bottom:0;z-index:1000;background:#1b2433;color:#fff;display:flex;flex-direction:column;" +
       "align-items:center;justify-content:center;padding:16px;font-family:-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;" +
@@ -117,7 +118,7 @@
         if(k === "←"){
           b.style.fontSize = "1rem";
           b.textContent = cancel ? "Annuler" : "Retour";
-          b.onclick = cancel ? function(){ onOk = null; hide(); } : back;
+          b.onclick = cancel ? function(){ onOk = null; hide(); guard(); } : back;   // annuler ne rouvre la page que si elle est encore déverrouillée
         }
         else if(k === "⌫") b.onclick = function(){ typed = typed.slice(0, -1); renderDots(); };
         else b.onclick = function(){ press(k); };
@@ -145,7 +146,7 @@
   // Deux horloges : le temps de la page (qui ne suit pas l'heure de l'appareil) et l'heure, qui ne doit pas reculer.
   function guard(){
     if(!shared()){ unlocked = false; return; }
-    if(box) return;
+    if(box && mode === "lock") return;   // un pavé de confirmation laissé en plan devient le verrou
     var wall = clock() - lastWall;
     if(!unlocked || tick() - lastTouch > IDLE || wall > IDLE || wall < 0) lock();
   }
