@@ -289,17 +289,19 @@
   // l'écriture ne part que si la base a encore cette valeur (voir send), sinon elle est abandonnée et signalée :
   // un réglage fait sans réseau, renvoyé des heures plus tard, n'écrase pas ce que l'autre parent a changé entre-temps.
   function enqueue(path, v, base){
-    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base, alt;
+    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base, alts = null;
     for(i = 0; i < q.length; i++){
       if(q[i].p !== path){ out.push(q[i]); continue; }
       if(cas && q[i].cas){
         b = q[i].b;   // une écriture déjà en attente : la valeur de départ reste celle de la base, pas la sienne
-        // celle qu'on remplace est peut-être déjà partie (réponse pas encore reçue, ou perdue) : sa valeur est aussi un départ valable
-        alt = (inflight && inflight.id === q[i].id) ? q[i].v : q[i].alt;
+        // celles qu'on remplace et qui sont déjà parties (réponse pas encore reçue, ou perdue) ont peut-être été appliquées :
+        // leurs valeurs sont aussi des départs valables. Pas celles qui ne sont jamais parties (la base ne les a pas).
+        alts = (q[i].alts || []).slice();
+        if(q[i].s || (inflight && inflight.id === q[i].id)) alts.push(q[i].v == null ? null : q[i].v);
       }
     }
     var op = {p: path, v: v == null ? null : v, t: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)};
-    if(cas){ op.cas = 1; op.b = b; if(alt !== undefined) op.alt = alt; }
+    if(cas){ op.cas = 1; op.b = b; if(alts && alts.length) op.alts = alts.slice(-5); }
     out.push(op);
     writeQ(out);
     notify();
@@ -432,7 +434,7 @@
     if(kept.length !== pending.length){ writeQ(kept); notify(); }
     if(!pending.length) return;
     var h = pending[0];
-    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alt: h.alt};
+    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alts: h.alts};
     send(inflight);
   }
   // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps)
@@ -441,7 +443,7 @@
     for(i = 0; i < q.length; i++){ if(q[i].id ? q[i].id === op.id : (q[i].p === op.p && q[i].v === op.v)){ q.splice(i, 1); break; } }
     if(applied){
       // la base a maintenant la valeur que cet appareil vient d'écrire : c'est le départ des écritures suivantes au même endroit
-      for(i = 0; i < q.length; i++){ if(q[i].p === op.p && q[i].cas){ q[i].b = op.v == null ? null : op.v; delete q[i].alt; } }
+      for(i = 0; i < q.length; i++){ if(q[i].p === op.p && q[i].cas){ q[i].b = op.v == null ? null : op.v; delete q[i].alts; } }
     }
     writeQ(q);
     if(!applied) return;
@@ -462,6 +464,13 @@
     localAt[op.p] = {t: Date.now(), v: op.v};
   }
   function sameValue(a, b){ return (a == null && b == null) || a === b; }
+  function inList(v, l){ for(var i = 0; l && i < l.length; i++){ if(sameValue(v, l[i])) return true; } return false; }
+  // Une écriture conditionnée part : on le note dans la file (si la réponse se perd, une écriture suivante au même endroit
+  // saura que cette valeur a peut-être été appliquée)
+  function markSent(id){
+    var q = readQ(), i;
+    for(i = 0; i < q.length; i++){ if(q[i].id === id){ if(!q[i].s){ q[i].s = 1; writeQ(q); } return; } }
+  }
   function send(op){
     withToken(function(err, tok){
       if(inflight !== op) return;
@@ -475,7 +484,7 @@
           if(st === 200){
             // la base a déjà exactement cette valeur (réponse d'un envoi précédent perdue, ou même changement fait ailleurs) : c'est fait
             if(sameValue(j, op.v)){ inflight = null; sent(op, true); netDown = false; notify(); flush(); return; }
-            if(!sameValue(j, op.b) && !(op.alt !== undefined && sameValue(j, op.alt))){
+            if(!sameValue(j, op.b) && !inList(j, op.alts)){
               inflight = null; sent(op, false); noteLost(op.p); notify(); flush(); return;
             }
             op.checked = true; send(op);
@@ -489,6 +498,7 @@
         });
         return;
       }
+      if(op.cas) markSent(op.id);
       var url = DB + root + op.p + ".json?" + (del ? "" : "print=silent&") + "auth=" + encodeURIComponent(tok);
       req(del ? "DELETE" : "PUT", url, del ? null : JSON.stringify(op.v), "application/json", 15000, function(st){
         if(inflight !== op) return;

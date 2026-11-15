@@ -83,17 +83,19 @@
   app.style.display = "block";
   var alertBox = el("div", "msg"); alertBox.style.display = "none";
   app.insertBefore(alertBox, app.firstChild);
-  var lostHere = [];
-  // Décisions abandonnées (l'autre parent avait changé le bilan entre-temps), même relevées sur une autre page
+  // Changements abandonnés (l'autre parent avait changé la même chose entre-temps), même relevés sur une autre page.
+  // Ils restent sur l'appareil jusqu'à « OK » (pas effacés à l'ouverture : la page peut s'ouvrir sous le code parent).
   function showLost(){
-    var add = S.takeConflicts ? S.takeConflicts(function(p){ return /^bilan\/\d\d\d\d-W/.test(p); }) : [];
-    add.forEach(function(p){ if(lostHere.indexOf(p) === -1) lostHere.push(p); });
+    var keep = function(p){ return /^bilan\/\d\d\d\d-W/.test(p); };
+    var shown = S.pendingConflicts ? S.pendingConflicts().filter(keep) : [];
     alertBox.innerHTML = "";
-    if(!lostHere.length){ alertBox.style.display = "none"; return; }
+    if(!shown.length){ alertBox.style.display = "none"; return; }
     alertBox.style.display = "block";
-    alertBox.appendChild(document.createTextNode("⚠️ Pas enregistré, changé sur un autre téléphone entre-temps : " + lostHere.map(S.describe).join(", ") + ". Vérifie et refais si besoin. "));
-    alertBox.appendChild(btn("OK", "sm", function(){ lostHere = []; showLost(); }));
+    alertBox.appendChild(document.createTextNode("⚠️ Pas enregistré, changé sur un autre téléphone entre-temps : " + shown.map(S.describe).join(", ") + ". Vérifie et refais si besoin. "));
+    // « OK » n'efface que ce qui était affiché (un conflit relevé entre-temps reste à voir)
+    alertBox.appendChild(btn("OK", "sm", function(){ S.takeConflicts(function(p){ return shown.indexOf(p) !== -1; }); showLost(); }));
   }
+
 
   // ---- La semaine affichée (du lundi au dimanche) ----
   var now = C.now(), todayStr = C.ymd(now);
