@@ -39,8 +39,8 @@ window.CHILDREN = {
 
   liam: {
     key: "liam",
-    sport: {rounds:5, reps:2, plankSets:3, plankSec:5, plankPause:30, jjSets:3, jjReps:10, jjPause:60},   // Liam : 2 répétitions, planche de 5 s
-    sportWeights: {abdos:"", biceps:"petit poids", epaules:"petit poids", squats:""},
+    sport: {rounds:5, reps:4, plankSets:3, plankSec:15, plankPause:30, jjSets:3, jjReps:10, jjPause:60},   // Liam : 4 répétitions, planche de 15 s
+    sportWeights: {abdos:"", biceps:"petit poids", epaules:"petit poids", squats:"petits haltères"},
     manages: {key:"nina", name:"Nina"},   // Liam vérifie la fenêtre de Nina
     managedBy: {name:"Jérémy"},           // Jérémy vérifie la fenêtre de Liam
     name: "Liam",
