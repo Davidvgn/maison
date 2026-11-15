@@ -81,6 +81,19 @@
   if(!H.isParent()){ stop(["Cette page est réservée aux parents."]); return; }
   gate.innerHTML = "";
   app.style.display = "block";
+  var alertBox = el("div", "msg"); alertBox.style.display = "none";
+  app.insertBefore(alertBox, app.firstChild);
+  var lostHere = [];
+  // Décisions abandonnées (l'autre parent avait changé le bilan entre-temps), même relevées sur une autre page
+  function showLost(){
+    var add = S.takeConflicts ? S.takeConflicts(function(p){ return /^bilan\/\d\d\d\d-W/.test(p); }) : [];
+    add.forEach(function(p){ if(lostHere.indexOf(p) === -1) lostHere.push(p); });
+    alertBox.innerHTML = "";
+    if(!lostHere.length){ alertBox.style.display = "none"; return; }
+    alertBox.style.display = "block";
+    alertBox.appendChild(document.createTextNode("⚠️ Pas enregistré, changé sur un autre téléphone entre-temps : " + lostHere.map(S.describe).join(", ") + ". Vérifie et refais si besoin. "));
+    alertBox.appendChild(btn("OK", "sm", function(){ lostHere = []; showLost(); }));
+  }
 
   // ---- La semaine affichée (du lundi au dimanche) ----
   var now = C.now(), todayStr = C.ymd(now);
@@ -380,6 +393,7 @@
     }
   }
   function render(){
+    ui.waitShown = false;
     renderStatus();
     renderWeek();
     var box = $("kids");
@@ -397,6 +411,7 @@
     // sinon un pardon noté sur l'autre téléphone serait écrasé (à l'ouverture comme au réveil de la page)
     if(!S.known("config") || !S.known("extra") || !S.fresh("bilan")){
       var w = S.waiting("bilan");   // depuis l'ouverture ou le retour de la page, page visible seulement (sync.js)
+      ui.waitShown = true;          // la minuterie redessine tant que ce message est à l'écran
       box.appendChild(el("div", "empty", (w < 0 || w > 8000)
         ? "Impossible de charger les réglages et les décisions de la semaine (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
         : "Chargement des réglages…"));
@@ -410,18 +425,17 @@
   }
 
   S.watch([], [], function(){
-    var lost = S.takeConflicts ? S.takeConflicts() : [];
-    if(lost.length) flash("Le bilan a été changé sur un autre téléphone entre-temps (" + lost.map(function(p){ return kidName(String(p).split("/").pop()); }).join(", ") +
-      ") : ta décision n'a pas été enregistrée. Vérifie et refais-la si besoin.");
+    showLost();
     if(!ui.loading) render(); else renderStatus();
   }, ["config", "extra", "bilan"]);
   // page masquée puis revenue : les boutons disparaissent tout de suite, et reviennent quand la base a répondu
   document.addEventListener("visibilitychange", function(){ if(!ui.loading) render(); });
   C.refreshVac(function(){ if(!ui.loading) render(); });   // vacances scolaires : changent la liste des jours d'école
   load();
+  showLost();
   setInterval(function(){
     if(document.hidden) return;
     renderStatus();
-    if(!ui.loading && !ui.err && (!S.known("config") || !S.known("extra") || !S.fresh("bilan"))) render();   // « Chargement… » puis message d'erreur
+    if(!ui.loading && !ui.err && (ui.waitShown || !S.known("config") || !S.known("extra") || !S.fresh("bilan"))) render();   // « Chargement… » puis message d'erreur
   }, 3000);
 })();

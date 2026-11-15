@@ -38,7 +38,7 @@
   var ROLES = ["jeremy", "liam", "nina", "famille"];
 
   var AUTH_K = "maison:auth", PENDING_K = "maison:pending", CACHE_K = "maison:cache:",
-      POLL_K = "maison:poll", EMAIL_K = "maison:lastEmail", SEEN_K = "maison:seen:";
+      POLL_K = "maison:poll", EMAIL_K = "maison:lastEmail", SEEN_K = "maison:seen:", LOST_K = "maison:conflits";
 
   // ---- Petits outils ----
   function load(k){ try{ return JSON.parse(localStorage.getItem(k) || "null"); }catch(e){ return null; } }
@@ -105,7 +105,7 @@
 
   function forget(){
     auth = null; inflight = null; tree = {}; knownRoots = {};
-    save(AUTH_K, null); writeQ([]); pruneCache([]); dropSeen();
+    save(AUTH_K, null); writeQ([]); pruneCache([]); dropSeen(); save(LOST_K, null);
     stopStreams(); notify();
   }
 
@@ -194,7 +194,7 @@
           var same = auth && auth.uid === a.uid;
           if(!save(AUTH_K, a)){ cb("Cet appareil n'enregistre rien (navigation privée ?) : ouvre la page en navigation normale."); return; }
           auth = a; denied = false; netDown = false; configErr = false;
-          if(!same){ writeQ([]); tree = {}; knownRoots = {}; pruneCache([]); }
+          if(!same){ writeQ([]); tree = {}; knownRoots = {}; pruneCache([]); save(LOST_K, null); }
           save(EMAIL_K, a.email);
           restart();
           cb(null, role);
@@ -289,19 +289,31 @@
   // l'écriture ne part que si la base a encore cette valeur (voir send), sinon elle est abandonnée et signalée :
   // un réglage fait sans réseau, renvoyé des heures plus tard, n'écrase pas ce que l'autre parent a changé entre-temps.
   function enqueue(path, v, base){
-    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base;
+    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base, alt;
     for(i = 0; i < q.length; i++){
       if(q[i].p !== path){ out.push(q[i]); continue; }
-      if(cas && q[i].cas) b = q[i].b;   // une écriture déjà en attente : la valeur de départ reste celle de la base, pas la sienne
+      if(cas && q[i].cas){
+        b = q[i].b;   // une écriture déjà en attente : la valeur de départ reste celle de la base, pas la sienne
+        // celle qu'on remplace est peut-être déjà partie (réponse pas encore reçue, ou perdue) : sa valeur est aussi un départ valable
+        alt = (inflight && inflight.id === q[i].id) ? q[i].v : q[i].alt;
+      }
     }
     var op = {p: path, v: v == null ? null : v, t: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)};
-    if(cas){ op.cas = 1; op.b = b; }
+    if(cas){ op.cas = 1; op.b = b; if(alt !== undefined) op.alt = alt; }
     out.push(op);
     writeQ(out);
     notify();
     flush();
   }
-  var conflicts = [];   // écritures abandonnées : la base avait changé entre-temps (la page le dit)
+  // Écritures abandonnées parce que la base avait changé entre-temps : gardées sur l'appareil (la page qui envoie la file
+  // n'est pas forcément celle où l'on a fait le changement), lues puis effacées par la page qui les affiche
+  function lostList(){ var l = load(LOST_K); return (l instanceof Array) ? l : []; }
+  function noteLost(path){
+    var l = lostList(), i;
+    for(i = 0; i < l.length; i++){ if(l[i].p === path){ l.splice(i, 1); break; } }
+    l.push({p: path, t: Date.now()});
+    save(LOST_K, l.slice(-20));
+  }
   function set(p, kid, task, v){
     if(!canAccess(kid)) return;
     enqueue(p + "/" + kid + "/" + task, v);
@@ -420,13 +432,17 @@
     if(kept.length !== pending.length){ writeQ(kept); notify(); }
     if(!pending.length) return;
     var h = pending[0];
-    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined};
+    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alt: h.alt};
     send(inflight);
   }
   // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps)
   function sent(op, applied){
-    var q = readQ();
-    for(var i = 0; i < q.length; i++){ if(q[i].id ? q[i].id === op.id : (q[i].p === op.p && q[i].v === op.v)){ q.splice(i, 1); break; } }
+    var q = readQ(), i;
+    for(i = 0; i < q.length; i++){ if(q[i].id ? q[i].id === op.id : (q[i].p === op.p && q[i].v === op.v)){ q.splice(i, 1); break; } }
+    if(applied){
+      // la base a maintenant la valeur que cet appareil vient d'écrire : c'est le départ des écritures suivantes au même endroit
+      for(i = 0; i < q.length; i++){ if(q[i].p === op.p && q[i].cas){ q[i].b = op.v == null ? null : op.v; delete q[i].alt; } }
+    }
     writeQ(q);
     if(!applied) return;
     // On l'affiche tout de suite, sauf si la base a déjà renvoyé plus récent pour cette tâche pendant l'envoi
@@ -457,7 +473,11 @@
         req("GET", DB + root + op.p + ".json?auth=" + encodeURIComponent(tok), null, null, 15000, function(st, j){
           if(inflight !== op) return;
           if(st === 200){
-            if(!sameValue(j, op.b)){ inflight = null; sent(op, false); conflicts.push(op.p); notify(); flush(); return; }
+            // la base a déjà exactement cette valeur (réponse d'un envoi précédent perdue, ou même changement fait ailleurs) : c'est fait
+            if(sameValue(j, op.v)){ inflight = null; sent(op, true); netDown = false; notify(); flush(); return; }
+            if(!sameValue(j, op.b) && !(op.alt !== undefined && sameValue(j, op.alt))){
+              inflight = null; sent(op, false); noteLost(op.p); notify(); flush(); return;
+            }
             op.checked = true; send(op);
           } else if((st === 401 || st === 403) && !op.retried){
             op.retried = true; dropToken(); send(op);
@@ -603,7 +623,10 @@
       es.addEventListener("patch", onData(true));
       es.addEventListener("keep-alive", function(){
         if(!mine()) return;
+        var late = Date.now() - s.lastSeen >= 65000;
         s.lastSeen = Date.now();
+        netDown = false;                    // un flux vivant prouve que le réseau marche
+        if(late && s.fresh) notify();       // après une coupure muette, la page repasse « à jour » : elle se redessine
         if(s.gotData && isAux(s.base[0])) markSeen(s.base[0]);   // flux vivant : la copie est à jour
       });
       es.addEventListener("cancel", function(){   // la base ne permet plus de lire : droits retirés ?
@@ -654,7 +677,9 @@
         // la maison : le flux en direct a pu échouer parce que les droits n'étaient pas encore publiés, pas parce qu'EventSource est cassé : on le retente
         if(isAux(s.base[0]) && window.EventSource && !pollRemembered()) s.usePoll = false;
         if(isAux(s.base[0])){ knownRoots[s.base[0]] = true; markSeen(s.base[0]); }
-        applyAt(s.base, "/", j, false); keepLocalSince(t0, s.base); notify();
+        applyAt(s.base, "/", j, false); keepLocalSince(t0, s.base);
+        if(inflight && (inflight.p + "/").indexOf(s.base.join("/") + "/") === 0){ inflight.seq = remoteSeq[inflight.p] || 0; inflight.gseq = seq; }
+        notify();
       }
       else if(st === 401 || st === 403){
         s.esFailed = false;   // un refus de la base prouve que le souci n'est pas EventSource
@@ -699,7 +724,10 @@
     if(denied && signedIn() && ticks % 4 === 0) checkRole();   // droits remis dans la console : on repart tout seul
     for(var i = 0; i < streams.length; i++){
       var s = streams[i];
-      if(s.es && Date.now() - s.lastSeen > 95000){ s.fails = Math.min(s.fails + 1, 4); s.start(); }   // muet : on rouvre (sans conclure)
+      if(s.es && Date.now() - s.lastSeen > 95000){   // muet : on rouvre (sans conclure)
+        if(!s.waitStart) s.waitStart = s.lastSeen + 65000;   // l'attente a commencé quand le flux s'est tu, pas maintenant
+        s.fails = Math.min(s.fails + 1, 4); s.start();
+      }
       else if(!s.es && !s.timer && !s.cancelled && !s.stopped && signedIn() && !denied) s.start();      // ni ouvert ni en attente : on relance
     }
   }
@@ -845,12 +873,45 @@
     waiting: function(root){
       if(this.fresh(root)) return 0;
       for(var i = 0; i < streams.length; i++){
-        if(streams[i].base[0] === root && streams[i].base.length === 1) return streams[i].waitStart ? Date.now() - streams[i].waitStart : 0;
+        var s = streams[i];
+        if(s.base[0] !== root || s.base.length !== 1) continue;
+        if(s.fresh && !s.usePoll) return Date.now() - (s.lastSeen + 65000);   // flux muet depuis plus de 65 s
+        return s.waitStart ? Date.now() - s.waitStart : 0;
       }
       return -1;
     },
-    // Écritures abandonnées parce que la base avait changé entre-temps (chemins), vidées à la lecture
-    takeConflicts: function(){ var c = conflicts; conflicts = []; return c; },
+    // Écritures abandonnées parce que la base avait changé entre-temps : celles que keep(chemin) retient sont rendues
+    // (puis effacées de l'appareil), les autres restent pour la page qui les concerne
+    takeConflicts: function(keep){
+      var l = lostList(), out = [], rest = [], i;
+      for(i = 0; i < l.length; i++){ if(!keep || keep(l[i].p)) out.push(l[i].p); else rest.push(l[i]); }
+      if(out.length) save(LOST_K, rest.length ? rest : null);
+      return out;
+    },
+    pendingConflicts: function(){ return lostList().map(function(x){ return x.p; }); },
+    // Ce qu'une écriture des parents modifiait, dit en clair (« le sport de Liam »)
+    describe: function(path){
+      var s = String(path).split("/"), kids = window.CHILDREN || {};
+      function name(k){ return (kids[k] && kids[k].name) || k; }
+      if(s[0] === "config" && s[2] === "sport") return "le sport de " + name(s[1]);
+      if(s[0] === "config" && s[2] === "taches") return "les tâches de " + name(s[1]);
+      if(s[0] === "config" && s[2] === "cachees") return "les tâches masquées de " + name(s[1]);
+      if(s[0] === "bilan" && s[1] === "argent") return "l'argent de poche de " + name(s[2]);
+      if(s[0] === "bilan") return "le bilan de " + name(s[2]) + " (semaine " + String(s[1]).split("W")[1] + ")";
+      return "un réglage";
+    },
+    // Heure des serveurs de Google, lue dans le jeton de connexion (renouvelé toutes les heures) : 0 si inconnue.
+    // Sert à ne pas se fier à la date d'un appareil qui peut être fausse (ménage des anciens jours).
+    serverTime: function(){
+      try{
+        var part = String(auth && auth.token || "").split(".")[1];
+        if(!part || !window.atob) return 0;
+        part = part.replace(/-/g, "+").replace(/_/g, "/");
+        while(part.length % 4) part += "=";
+        var iat = JSON.parse(window.atob(part)).iat;
+        return (typeof iat === "number" && iat > 1500000000) ? iat * 1000 : 0;
+      }catch(e){ return 0; }
+    },
     seenAt: seenAt,
     watch: watch,
     state: state,

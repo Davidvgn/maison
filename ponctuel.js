@@ -468,14 +468,14 @@
   // seulement d'après la base, et jamais à moins de 15 jours du jour le plus récent (appareil dont la date est en avance).
   function prune(){
     if(pruned || marked || !S.fresh("extra")) return;
+    // « aujourd'hui » vu par les serveurs de Google (jeton de connexion), pas par l'appareil, dont la date peut être en avance
+    var real = S.serverTime ? S.serverTime() : 0;
+    if(!real) return;
     pruned = true;
-    var days = S.groups("extra").filter(function(d){ return /^\d\d\d\d-\d\d-\d\d$/.test(d); }), limit = C.ymd(addDaysTo(today, -15));
-    if(days.length){
-      var newest = days[days.length - 1], cap = C.ymd(addDaysTo(parseDay(newest), -15));   // groups() est trié
-      if(cap < limit) limit = cap;
-    }
-    days.forEach(function(d){ if(d < limit) S.clearExtra(d); });
+    var ref = new Date(Math.min(Date.now(), real)), limit = C.ymd(addDaysTo(ref, -15));
+    S.groups("extra").forEach(function(d){ if(/^\d\d\d\d-\d\d-\d\d$/.test(d) && d < limit) S.clearExtra(d); });
   }
+
 
   // ---- Les tâches gardées : renommer, supprimer (comme « Tous les articles » des courses) ----
   function renaming(){ var a = document.activeElement; return !!(a && $("savedList").contains(a)); }

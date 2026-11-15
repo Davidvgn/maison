@@ -88,6 +88,19 @@
   if(!H.isParent()){ stop(["Cette page est réservée aux parents."]); return; }
   gate.innerHTML = "";
   app.style.display = "block";
+  var alertBox = el("div", "msg"); alertBox.style.display = "none";
+  app.insertBefore(alertBox, app.firstChild);
+  var lostHere = [];
+  // Changements abandonnés (l'autre parent avait changé la même chose entre-temps), même relevés sur une autre page
+  function showLost(){
+    var add = S.takeConflicts ? S.takeConflicts(function(p){ return /^config\//.test(p) || /^bilan\/argent\//.test(p); }) : [];
+    add.forEach(function(p){ if(lostHere.indexOf(p) === -1) lostHere.push(p); });
+    alertBox.innerHTML = "";
+    if(!lostHere.length){ alertBox.style.display = "none"; return; }
+    alertBox.style.display = "block";
+    alertBox.appendChild(document.createTextNode("⚠️ Pas enregistré, changé sur un autre appareil entre-temps : " + lostHere.map(S.describe).join(", ") + ". Vérifie et refais si besoin. "));
+    alertBox.appendChild(btn("OK", "sm", function(){ lostHere = []; showLost(); }));
+  }
 
   // ---- État de l'écran ----
   var today = new Date(), todayStr = C.ymd(today);
@@ -135,6 +148,7 @@
     return false;
   }
   function loading(box, what, root){
+    ui.waitShown = true;   // la minuterie redessine tant qu'un « Chargement… » est à l'écran
     box.appendChild(el("div", "empty", waitLong(root || "config")
       ? "Impossible de charger " + what + " pour l'instant (pas de réseau, ou règles de la base à publier : FIREBASE.md, étape 6)."
       : "Chargement…"));
@@ -250,17 +264,14 @@
   // seulement d'après la base, et jamais à moins de 15 jours de la plus récente (appareil dont la date est en avance).
   function prune(){
     if(pruned || marked || !S.fresh("config")) return;
+    // « aujourd'hui » vu par les serveurs de Google (jeton de connexion), pas par l'appareil, dont la date peut être en avance
+    var real = S.serverTime ? S.serverTime() : 0;
+    if(!real) return;
     pruned = true;
-    var g = S.getGroup("config", "ecran"), k, newest = "", limit;
-    for(k in g){ if(has(g, k) && /^\d{8}/.test(k) && k.slice(0, 8) > newest) newest = k.slice(0, 8); }
-    limit = C.ymd(addDaysTo(today, -15)).replace(/-/g, "");
-    if(newest){
-      var n = new Date(+newest.slice(0, 4), +newest.slice(4, 6) - 1, +newest.slice(6, 8));
-      var cap = C.ymd(addDaysTo(n, -15)).replace(/-/g, "");
-      if(cap < limit) limit = cap;
-    }
+    var ref = new Date(Math.min(Date.now(), real)), limit = C.ymd(addDaysTo(ref, -15)).replace(/-/g, ""), g = S.getGroup("config", "ecran"), k;
     for(k in g){ if(has(g, k) && /^\d{8}/.test(k) && k.slice(0, 8) < limit) S.setConfig("ecran", k, null); }
   }
+
 
   // =============== 💰 Argent de poche ===============
   function moneyOf(kid){
@@ -277,10 +288,11 @@
     if(!S.fresh("bilan")){ loading(box, "l'argent de poche", "bilan"); return; }
     // pas encore touché : il suit la base (l'autre parent a pu changer un montant)
     if(!ui.money || (!ui.moneyDirty && ui.moneySrc !== moneyRaw())){
-      ui.money = {}; ui.moneyStart = {}; ui.moneySrc = moneyRaw(); ui.moneyDirty = false;
-      KIDS.forEach(function(k){ ui.money[k] = moneyOf(k); ui.moneyStart[k] = moneyOf(k); });
+      ui.money = {}; ui.moneyStart = {}; ui.moneyBase = {}; ui.moneySrc = moneyRaw(); ui.moneyDirty = false;
+      var g0 = S.getGroup("bilan", "argent");
+      KIDS.forEach(function(k){ ui.money[k] = moneyOf(k); ui.moneyStart[k] = moneyOf(k); ui.moneyBase[k] = has(g0, k) ? g0[k] : null; });
     }
-    if(ui.moneyDirty && ui.moneySrc !== moneyRaw()) box.appendChild(el("div", "msg", "L'argent de poche vient d'être changé sur un autre appareil : seuls les montants que tu as modifiés ici seront enregistrés."));
+    if(ui.moneyDirty && ui.moneySrc !== moneyRaw()) box.appendChild(el("div", "msg", "L'argent de poche vient d'être changé sur un autre appareil. Seuls les enfants que tu as modifiés ici seront enregistrés, et pas si l'autre parent a changé le même enfant : vérifie avant d'enregistrer."));
     KIDS.forEach(function(k){
       var line = el("div", "money"), m = ui.money[k];
       line.appendChild(el("b", null, kidName(k)));
@@ -303,30 +315,34 @@
   }
   function saveMoney(){
     if(!ui.money || !needFresh("bilan")) return;
-    var bad = [], cur = S.getGroup("bilan", "argent"), out = {}, changed = 0;
-    // on vérifie les montants avant d'en écrire un seul : un montant mal tapé n'efface rien.
-    // On n'écrit que ce que ce parent a changé ici : un montant changé sur l'autre appareil n'est pas écrasé.
+    var bad = [], cur = S.getGroup("bilan", "argent"), out = {}, changed = 0, moved = [];
+    // Le montant et la période vont ensemble : pour un enfant changé ici, on écrit ce qui est affiché, et seulement si
+    // personne n'a changé cet enfant depuis l'ouverture du formulaire (sinon on ne devine pas : on le dit).
     KIDS.forEach(function(k){
-      var m = ui.money[k], s = ui.moneyStart[k], now = moneyOf(k);
+      var m = ui.money[k], s = ui.moneyStart[k];
       if(m.amount === s.amount && m.per === s.per){ out[k] = undefined; return; }
-      // le montant OU la période changé ici, l'autre champ tel qu'il est dans la base (l'autre parent a pu le changer)
-      var amount = m.amount !== s.amount ? m.amount : now.amount, per = m.per !== s.per ? m.per : now.per;
-      var a = String(amount == null ? "" : amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
+      if((has(cur, k) ? cur[k] : null) !== ui.moneyBase[k]){ moved.push(kidName(k)); return; }
+      var a = String(m.amount == null ? "" : m.amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
       if(a === "" || /^0+([.]0*)?$/.test(a)){ out[k] = null; return; }
       var n = Math.round(parseFloat(a) * 100) / 100;
       if(!/^\d+([.]\d*)?$/.test(a) || isNaN(n) || n > 500){ bad.push(kidName(k)); return; }
-      out[k] = String(n) + "|" + (per === "mois" ? "mois" : "semaine");
+      out[k] = String(n) + "|" + (m.per === "mois" ? "mois" : "semaine");
     });
+    if(moved.length){
+      flash("L'argent de poche de " + moved.join(", ") + " vient d'être changé sur un autre appareil : rien n'a été enregistré. Vérifie les montants et refais-le.");
+      ui.money = null; render(); return;
+    }
     if(bad.length){ flash("Montant à revoir pour " + bad.join(", ") + " (un nombre entre 0 et 500, ex. 7,50) : rien n'a été enregistré."); return; }
     KIDS.forEach(function(k){
       if(out[k] === undefined) return;
-      if(out[k] === null){ if(has(cur, k)){ S.setBilan("argent", k, null, cur[k]); changed++; } }
-      else if(cur[k] !== out[k]){ S.setBilan("argent", k, out[k], has(cur, k) ? cur[k] : null); changed++; }
+      if(out[k] === null){ if(has(cur, k)){ S.setBilan("argent", k, null, ui.moneyBase[k]); changed++; } }
+      else if(cur[k] !== out[k]){ S.setBilan("argent", k, out[k], ui.moneyBase[k]); changed++; }
     });
     flash(changed ? "✓ Argent de poche enregistré." : "Rien n'a changé.");
     ui.money = null;
     render();
   }
+
 
   // =============== Choix de l'enfant ===============
   function renderKidbar(){
@@ -741,21 +757,14 @@
   }
   function render(){
     pendingRender = false;
+    ui.waitShown = false;
     renderStatus();
     renderBan(); renderMoney(); renderKidbar(); renderSport(); renderTasks(); renderCommon(); renderDevice();
   }
-  function whatOf(path){
-    var s = String(path).split("/"), who = kidName(s[s.length - 1]);
-    if(s[0] === "config" && s[2] === "sport") return "le sport de " + kidName(s[1]);
-    if(s[0] === "config" && s[2] === "taches") return "les tâches de " + kidName(s[1]);
-    if(s[0] === "config" && s[2] === "cachees") return "les tâches masquées de " + kidName(s[1]);
-    if(s[0] === "bilan" && s[1] === "argent") return "l'argent de poche de " + who;
-    return "un réglage";
-  }
+
   function onChange(){
-    var lost = S.takeConflicts ? S.takeConflicts() : [];
-    if(lost.length) flash("Changé sur un autre appareil entre-temps : " + lost.map(whatOf).join(", ") + ". Ta modification n'a pas été enregistrée : vérifie et refais-la si besoin.");
-    else if(flashText === WAIT_MSG && S.fresh("config") && S.fresh("bilan")){ flashText = ""; }
+    showLost();
+    if(flashText === WAIT_MSG && S.fresh("config") && S.fresh("bilan")){ flashText = ""; }
     renderStatus();
     prune();
     if(typing()){ pendingRender = true; return; }   // on ne redessine pas sous les doigts de quelqu'un qui écrit
@@ -765,12 +774,13 @@
 
   S.watch([], [], onChange, ["config", "bilan"]);
   render();
+  showLost();
   // page restée ouverte la nuit : « aujourd'hui » doit changer (pas sous les doigts de quelqu'un qui écrit)
   setInterval(function(){
     if(C.ymd(new Date()) !== todayStr && !typing()){ location.reload(); return; }
     if(document.hidden) return;   // page masquée : rien à redessiner (l'attente de la base ne compte qu'à l'écran)
     renderStatus();
-    if((!S.fresh("config") || !S.fresh("bilan")) && !typing()) render();   // « Chargement… », puis la base, ou le message d'erreur
+    if((ui.waitShown || !S.fresh("config") || !S.fresh("bilan")) && !typing()) render();   // « Chargement… », puis la base, ou le message d'erreur
   }, 3000);
   document.addEventListener("visibilitychange", function(){ if(!typing()) render(); });   // retour : « Chargement… » tant que la base n'a pas répondu
 })();

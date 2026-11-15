@@ -369,6 +369,13 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       var txt={out:"🔒 Connecter la tablette", other:"🔒 Pas partagé", denied:"⛔ Accès refusé",
                config:"⚙️ Réglage Firebase à revoir", reload:"⚠️ Recharger la page",
                offline:"📴 Pas de réseau"+(st.n?" · "+st.n+" en attente":"")}[st.k];
+      // un changement des parents (réglage, bilan) abandonné parce que l'autre parent avait changé la même chose : on le signale
+      var lost=(!txt && window.Sync && window.Sync.pendingConflicts && window.House && window.House.isParent())?window.Sync.pendingConflicts():[];
+      if(lost.length){
+        se.className="out"; se.style.display="block"; se.textContent="⚠️ Un changement n'a pas été enregistré";
+        se.onclick=function(){ location.href=(/^bilan\/\d/.test(lost[0])?"bilan.html":"reglages.html")+"?back=tablet.html"; };
+        return;
+      }
       se.className=st.k;
       se.style.display=txt?"block":"none";
       se.textContent=txt||"";
