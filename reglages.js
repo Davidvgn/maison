@@ -440,13 +440,24 @@
     if(x.o) parts.push("facultative");
     return cap(parts.join(" · "));
   }
-  // Une tâche se retrouve par son moment et sa clé, pas par sa place dans la liste
-  // (l'autre parent a pu ajouter ou retirer une tâche entre-temps)
+  // Une tâche se retrouve par son moment, sa clé et son rang parmi celles qui ont la même clé, pas par sa place dans
+  // la liste (l'autre parent a pu ajouter ou retirer une tâche entre-temps). Deux tâches peuvent avoir la même clé :
+  // le Febreze de Nina, le mercredi et une fois le week-end (même coche, jamais le même jour).
+  function refOf(list, i){
+    var n = 0, j;
+    for(j = 0; j < i; j++){ if(list[j].b === list[i].b && list[j].k === list[i].k) n++; }
+    return {b: list[i].b, k: list[i].k, n: n};
+  }
   function findTask(list, ref){
-    for(var i = 0; i < list.length; i++){ if(ref && list[i].b === ref.b && list[i].k === ref.k) return i; }
+    var n = 0, i;
+    if(!ref) return -1;
+    for(i = 0; i < list.length; i++){
+      if(list[i].b === ref.b && list[i].k === ref.k){ if(n === (ref.n || 0)) return i; n++; }
+    }
     return -1;
   }
-  function editing(x){ return !!(ui.edit && ui.edit !== "new" && ui.edit.b === x.b && ui.edit.k === x.k); }
+  function sameRef(a, b){ return !!(a && b && a.b === b.b && a.k === b.k && (a.n || 0) === (b.n || 0)); }
+  function editing(ref){ return !!(ui.edit && ui.edit !== "new" && sameRef(ui.edit, ref)); }
   // Jours où la tâche peut tomber (0 = dimanche) : deux tâches du même nom au même moment ne se gênent pas si leurs jours ne se croisent pas
   function daysOf(x){ return x.we ? [6, 0] : (x.d && x.d.length ? x.d : [0, 1, 2, 3, 4, 5, 6]); }
   function overlap(a, b){
@@ -454,8 +465,8 @@
     for(i = 0; i < da.length; i++){ if(db.indexOf(da[i]) !== -1) return true; }
     return false;
   }
-  function openForm(x){
-    ui.edit = x === "new" ? "new" : {b: x.b, k: x.k};
+  function openForm(x, ref){
+    ui.edit = x === "new" ? "new" : ref;
     ui.form = x === "new" ? {k: "", b: "soir", e: "", l: "", n: "", d: null, s: false, we: false, o: false, c: ""} : copyTask(x);
     ui.confirm = null;
     render();
@@ -547,7 +558,7 @@
     list.splice(i, 1);
     S.setConfig(kid, "taches", JSON.stringify(list.map(pack)));
     flash("« " + x.l + " » retirée des tâches de " + kidName(kid) + ".");
-    if(editing(x)) closeForm();
+    if(ui.edit && ui.edit !== "new") closeForm();   // les rangs ont pu bouger : on ne garde pas un formulaire ouvert sur une autre tâche
   }
   function renderTasks(){
     var box = $("tasks"), kid = ui.kid;
@@ -564,18 +575,18 @@
       if(!idx.length) return;
       box.appendChild(el("div", "sec", BLOCK_NAMES[b]));
       idx.forEach(function(i){
-        var x = list[i], row = el("div", "row" + (x.o ? " opt" : ""));
+        var x = list[i], ref = refOf(list, i), row = el("div", "row" + (x.o ? " opt" : ""));
         var nm = el("div", "nm", (x.e ? x.e + " " : "") + x.l);
         nm.appendChild(el("small", null, when(x)));
         if(x.n) nm.appendChild(el("small", null, x.n));
         row.appendChild(nm);
-        row.appendChild(btn("✎", "sm ghost", function(){ openForm(x); }));
-        var key = "rm:" + kid + ":" + x.b + ":" + x.k, armed = ui.confirm === key;
+        row.appendChild(btn("✎", "sm ghost", function(){ openForm(x, ref); }));
+        var key = "rm:" + kid + ":" + x.b + ":" + x.k + ":" + ref.n, armed = ui.confirm === key;
         var rm = el("button", "x" + (armed ? " armed" : ""), armed ? "Retirer ?" : "✕"); rm.type = "button";
-        rm.onclick = function(){ twoTap(key, function(){ removeTask({b: x.b, k: x.k}); }); };
+        rm.onclick = function(){ twoTap(key, function(){ removeTask(ref); }); };
         row.appendChild(rm);
         box.appendChild(row);
-        if(editing(x) && ui.form) box.appendChild(taskForm());
+        if(editing(ref) && ui.form) box.appendChild(taskForm());
       });
     });
     if(!list.length) box.appendChild(el("div", "empty", "Aucune tâche propre à " + kidName(kid) + " pour l'instant."));
