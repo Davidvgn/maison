@@ -171,7 +171,7 @@ Sur chaque appareil : ouvrir la page de la maison > en bas, **🔐 Connexion de 
 
 ## La maison : lave-vaisselle, sèche-linge, étendage
 
-Sur la page de la tablette (et sur ton téléphone, connecté en compte `famille`), trois tuiles de machines apparaissent au-dessus des cartes des enfants, suivies de la tuile « 🛒 Courses » et de la tuile « ⭐ Tâche ponctuelle » (voir plus bas).
+Sur la page de la tablette (et sur ton téléphone, connecté en compte `famille`), trois tuiles de machines apparaissent sur l'accueil, suivies des tuiles « 🛒 Courses » et « ⭐ Tâche ponctuelle » ; les boutons « 📊 Bilan » et « ⚙️ Réglages » sont sur leur ligne de titre (« 🏡 La maison », voir plus bas). Sur la tablette, elles sont au-dessus des cartes des enfants ; sur le téléphone, en dessous, et toute la page défile (sur la vue d'un enfant aussi : l'en-tête s'en va avec, alors que la tablette le garde fixe et fait défiler la liste seule).
 
 | Tuile | Les parents appuient | Les enfants voient | Quand ça disparaît |
 |---|---|---|---|
@@ -243,7 +243,7 @@ Pour donner une tâche en plus à un ou plusieurs enfants, un jour précis (« r
 
 ## Les réglages (parents)
 
-Pour changer le programme des enfants sans mise à jour du site : `reglages.html` (tuile « ⚙️ Réglages » sur la page tablette), compte `famille` seulement ; sur la tablette de la cuisine, derrière le code parent (voir « Code parent »).
+Pour changer le programme des enfants sans mise à jour du site : `reglages.html` (bouton « ⚙️ Réglages » de la ligne « 🏡 La maison », sur la page tablette), compte `famille` seulement ; sur la tablette de la cuisine, derrière le code parent (voir « Code parent »).
 
 - **📵 Journée sans écran** : un ou plusieurs jours (aujourd'hui, demain, samedi, dimanche, ou un autre jour), un ou plusieurs enfants, un motif facultatif. Ce jour-là, le feu de l'enfant reste rouge toute la journée (« 📵 Pas d'écran aujourd'hui · Décision des parents : motif »), même si toutes ses tâches sont faites, sur son téléphone comme sur la tablette. ✕ (deux appuis) rend les écrans. Les jours passés depuis plus de 15 jours sont effacés quand la page s'ouvre sur un téléphone de parent (jamais sur la tablette partagée). « Aujourd'hui » est alors celui des serveurs de Google (lu dans le jeton de connexion), pas la date du téléphone : un appareil dont la date est en avance n'efface rien d'actuel.
 - **💰 Argent de poche** : un montant par enfant, par semaine ou par mois. Il sert au bilan de la semaine (voir plus bas).
@@ -272,7 +272,7 @@ La tablette est connectée en compte `famille` : sans précaution, un enfant pou
 
 ## Le bilan de la semaine (parents)
 
-Qui a fait quoi, et surtout ce qui n'a pas été fait, avec la retenue sur l'argent de poche : `bilan.html` (tuile « 📊 Bilan de la semaine » sur la page tablette, ou appui long sur l'icône de l'app), compte `famille` seulement. Les enfants ne le voient pas sur leur téléphone ; sur la tablette de la cuisine, le code parent le protège (voir plus haut).
+Qui a fait quoi, et surtout ce qui n'a pas été fait, avec la retenue sur l'argent de poche : `bilan.html` (bouton « 📊 Bilan » de la ligne « 🏡 La maison », sur la page tablette, ou appui long sur l'icône de l'app), compte `famille` seulement. Les enfants ne le voient pas sur leur téléphone ; sur la tablette de la cuisine, le code parent le protège (voir plus haut).
 
 - **La semaine** : du lundi au dimanche. Par défaut, la dernière semaine finie (le lundi, celle qui vient de se terminer) ; ◀ ▶ pour en changer. La semaine en cours ne montre que les jours finis.
 - **Pour chaque enfant** : les tâches obligatoires faites sur le total, celles qui n'ont pas été faites (jour par jour), les facultatives faites, et une bande « jour par jour » (lun 22/24…, WE pour les tâches « 1 fois ce week-end »).

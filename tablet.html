@@ -21,7 +21,9 @@
   #banner.info{background:#e08a1e;}
 
   #cols{flex:1;display:flex;min-height:0;padding:0 8px 8px;}
-  #cols.home{overflow-y:auto;-webkit-overflow-scrolling:touch;}   /* tablette courte : on peut faire défiler jusqu'aux cartes */
+  /* Accueil : c'est toute la page qui défile (tuiles et cartes), jamais une petite zone coincée sous les tuiles */
+  html.home body{height:auto;min-height:100%;overflow:visible;}
+  #cols.home{flex:1 0 auto;}
   .col{flex:1;min-width:0;margin:0 6px;background:#f4f7fb;border-radius:18px;display:flex;flex-direction:column;overflow:hidden;}
   .col-head{flex:none;color:#fff;padding:10px 14px;display:flex;align-items:center;}
   .col-name{font-size:1.7rem;font-weight:800;}
@@ -87,7 +89,11 @@
   /* La maison : boutons des parents (lave-vaisselle, sèche-linge, étendage) */
   #house{flex:none;display:none;margin:0 14px 10px;}
   #house.show{display:block;}
-  #house .hh{color:#cfd8e6;font-size:.85rem;font-weight:700;margin:0 2px 2px;}
+  #house .hh{color:#cfd8e6;font-size:.85rem;font-weight:700;margin:0 2px 2px;display:flex;align-items:center;flex-wrap:wrap;}
+  #house .ht{flex:1 1 220px;margin:2px 0;}
+  #house .pb{display:flex;flex-wrap:wrap;}
+  #house .pill{border:none;border-radius:10px;background:#3b7bd4;color:#fff;font-weight:800;font-size:.9rem;padding:5px 12px;
+    min-height:34px;margin:1px 0 3px 8px;cursor:pointer;}
   #house .tiles{display:flex;flex-wrap:wrap;margin:0 -4px;}
   #house .tile{flex:1 1 150px;margin:4px;background:#2a3650;border-radius:16px;padding:10px 12px;color:#fff;display:flex;flex-direction:column;}
   #house .tile.busy{background:#8a5a14;}
@@ -107,17 +113,31 @@
     #sync{margin-left:auto;}
     #banner:empty{display:none;}
     #cols{padding:0 4px 6px;}
-    #cols.home{flex-direction:column;justify-content:flex-start;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 12px 14px;}
+    #cols.home{flex-direction:column;justify-content:flex-start;padding:6px 12px 14px;}
     .card{flex:none;max-width:none;margin:6px 0;flex-direction:row;justify-content:flex-start;text-align:left;padding:12px 14px;}
     .card .face{font-size:2.6rem;margin-right:12px;}
     .card .nm{font-size:1.5rem;margin:0 12px 0 0;}
-    .card .mini{width:auto;flex:1;}
+    .card .mini{width:auto;flex:1;min-width:0;}
     #cols.one .col{max-width:none;}
     #wx{display:none !important;}   /* vue parent sur téléphone : toute la place pour les enfants */
     #house{margin:0 10px 6px;}
     #house .tile{padding:8px 10px;}
     #house .ts{font-size:.8rem;margin:2px 0 6px;}
     #house .go,#house .fin{padding:8px 12px;font-size:.95rem;}
+  }
+  /* Téléphone, ou écran bas : sur la vue d'un enfant aussi, toute la page défile et l'en-tête s'en va avec.
+     La tablette garde son en-tête fixe et une liste qui défile seule. */
+  @media (max-width:700px),(max-height:500px){
+    #cols{order:1;} #house{order:2;} #wx{order:3;}   /* les enfants d'abord, puis les tuiles de la maison et la météo */
+    /* Cartes de même hauteur quel que soit leur état (sous-titre sur une ligne, le détail est dans la vue de l'enfant) :
+       les tuiles placées dessous ne bougent pas quand un enfant passe au vert */
+    .card{min-width:0;}
+    .card .mini{min-height:5.2em;display:flex;flex-direction:column;justify-content:center;}
+    .card .mini .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .card .mini .t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}   /* très petit écran : titre sur 2 lignes au plus */
+    html.kid body{height:auto;min-height:100%;overflow:visible;}
+    #cols.one{flex:1 0 auto;}
+    #cols.one .list{flex:none;overflow:visible;}
   }
 </style>
 <link rel="manifest" href="manifest.webmanifest" />
@@ -173,7 +193,15 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
     var backEl=document.getElementById("back");
     var m=/[?&]kid=([a-z]+)/.exec(location.search);
     var current=(m && window.CHILDREN[m[1]])?m[1]:null;   // null = accueil
-    var lastTouch=Date.now(), lastKey="";
+    var lastTouch=Date.now(), lastKey="", shownView=null, renderedAt=0;
+    // Toucher ou faire défiler l'écran compte comme une présence : la vue d'un enfant ne repart pas
+    // à l'accueil pendant qu'on la lit (le défilement que provoque un redessin ne compte pas)
+    function touched(e){ if(e && e.type==="scroll" && Date.now()-renderedAt<800) return; lastTouch=Date.now(); }
+    try{
+      ["touchstart","mousedown","wheel","keydown","scroll"].forEach(function(ev){
+        document.addEventListener(ev, touched, {capture:true, passive:true});
+      });
+    }catch(e){}
 
     function el(tag, cls, html){ var e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; }
     function go(k){ current=k; lastTouch=Date.now(); render(); }
@@ -185,8 +213,16 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       var cfg=window.CHILDREN[k];
       var tasks=C.visibleTasks(k, cfg, now, tomorrow);
       function done(t){ return C.isDone(k,t,now); }
-      var gateLeft=tasks.filter(function(t){return t.gate && !done(t);}).length;
-      return {cfg:cfg, tasks:tasks, done:done, st:status(h,gateLeft,C.screenBan(k,now)), ds:C.dayState(now,cfg)};
+      var gateLeft=tasks.filter(function(t){return t.gate && !done(t);}).length, ban=C.screenBan(k,now);
+      return {cfg:cfg, tasks:tasks, done:done, gateLeft:gateLeft, ban:ban, st:status(h,gateLeft,ban), ds:C.dayState(now,cfg)};
+    }
+    // Sous-titre des cartes de l'accueil : le nombre de tâches en tête (sur le téléphone, la ligne finit par « … »
+    // si elle est trop longue ; le texte complet reste dans la vue de l'enfant)
+    function cardSub(i, h){
+      var n=i.gateLeft, nt=n+" tâche"+(n>1?"s":"");
+      if(h>=19) return n>0?"Il restait "+nt:i.st.s;
+      if(i.ban!=null) return n>0?"Encore "+nt+" à faire · "+C.NO_BAN+(i.ban?" : "+C.esc(i.ban):""):i.st.s;
+      return i.st.s;
     }
 
     function renderHome(now, tomorrow, h){
@@ -195,7 +231,7 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
         var i=info(k,now,tomorrow,h);
         var card=el("div","card",
           "<div class='face'>"+FACES[k]+"</div><div class='nm'>"+i.cfg.name+"</div>"+
-          "<div class='mini "+i.st.k+"'><div class='t'>"+i.st.t+"</div><div class='s'>"+i.st.s+"</div></div>");
+          "<div class='mini "+i.st.k+"'><div class='t'>"+i.st.t+"</div><div class='s'>"+cardSub(i,h)+"</div></div>");
         card.style.background=i.cfg.gradient;
         card.onclick=function(){ go(k); };
         colsEl.appendChild(card);
@@ -289,9 +325,15 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       box.className=on?"show":"";
       if(!on) return;
       var wrap=el("div","tiles");
-      if(H.known()){
-        var head=el("div","hh"); head.textContent="🏡 La maison · appuie sur le bouton vert quand tu lances une machine"; box.appendChild(head);
-      }
+      // ligne de titre : l'explication des machines, et les deux boutons des parents (pas de tuile en plus au-dessus des enfants)
+      var head=el("div","hh"), ht=el("span","ht"), pb=el("span","pb");
+      ht.textContent=H.known()?"🏡 La maison · appuie sur le bouton vert quand tu lances une machine":"";
+      [["📊 Bilan","bilan.html"],["⚙️ Réglages","reglages.html"]].forEach(function(p){
+        var b=el("button","pill"); b.type="button"; b.textContent=p[0];
+        b.onclick=function(){ location.href=p[1]+"?back=tablet.html"; };
+        pb.appendChild(b);
+      });
+      head.appendChild(ht); head.appendChild(pb); box.appendChild(head);
       (H.known()?H.tiles():[]).forEach(function(t){
         var tile=el("div","tile"+(t.busy?" busy":""));
         var name=el("div","tn"); name.textContent=t.emoji+" "+t.name; tile.appendChild(name);
@@ -329,26 +371,16 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       xo.onclick=function(){ location.href="ponctuel.html?back=tablet.html"; };
       xr.appendChild(xo); xt.appendChild(xr);
       wrap.appendChild(xt);
-      var bl=el("div","tile");
-      var bn=el("div","tn"); bn.textContent="📊 Bilan de la semaine"; bl.appendChild(bn);
-      var bs=el("div","ts"); bs.textContent="Ce qui n'a pas été fait, et la retenue sur l'argent de poche"; bl.appendChild(bs);
-      var br=el("div","tb"), bo=el("button","go"); bo.type="button"; bo.textContent="Voir";
-      bo.onclick=function(){ location.href="bilan.html?back=tablet.html"; };
-      br.appendChild(bo); bl.appendChild(br);
-      wrap.appendChild(bl);
-      var rg=el("div","tile");
-      var rn=el("div","tn"); rn.textContent="⚙️ Réglages"; rg.appendChild(rn);
-      var rs=el("div","ts"); rs.textContent="Journée sans écran, sport, tâches de chaque enfant, argent de poche"; rg.appendChild(rs);
-      var rr=el("div","tb"), ro=el("button","go"); ro.type="button"; ro.textContent="Ouvrir";
-      ro.onclick=function(){ location.href="reglages.html?back=tablet.html"; };
-      rr.appendChild(ro); rg.appendChild(rr);
-      wrap.appendChild(rg);
       box.appendChild(wrap);
     }
 
     function render(){
+      // la position de lecture se garde quand on reste sur la même vue ; une autre vue s'ouvre en haut
+      var view=current||"", same=(view===shownView);
       var scroll=0, old=colsEl.querySelector(".list");
-      if(old) scroll=old.scrollTop;
+      if(old && same) scroll=old.scrollTop;
+      renderedAt=Date.now();
+      document.documentElement.className=current?"kid":"home";   // accueil, ou téléphone : toute la page défile
 
       var now=C.now(), tomorrow=C.addDays(now,1);
       var h=now.getHours()+now.getMinutes()/60;
@@ -358,6 +390,10 @@ try{ if(navigator.serviceWorker) window.addEventListener("load", function(){ nav
       colsEl.innerHTML="";
       if(current) renderChild(current,now,tomorrow,h); else renderHome(now,tomorrow,h);
       var nl=colsEl.querySelector(".list"); if(nl) nl.scrollTop=scroll;
+      // même vue : on ne touche pas au défilement de la page (rien ne le recalcule entre le vidage et le redessin) ;
+      // autre vue : elle s'ouvre en haut
+      if(!same) window.scrollTo(0,0);
+      shownView=view;
       lastKey=viewKey(now);
       syncPill();
     }
