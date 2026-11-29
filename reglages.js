@@ -10,12 +10,15 @@
      planches, jumping jacks, matériel, jours où il est obligatoire (le chrono de sport.js suit).
    - Journée sans écran, argent de poche (bilan de la semaine), code parent de l'appareil.
    Données (voir sync.js, chores-core.js, database.rules.json) :
-     /config/<enfant>/sport | taches | cachees = JSON (format décrit dans chores-core.js)
+     /config/<enfant>/sport | taches = JSON (format décrit dans chores-core.js) ; /config/<enfant>/cachees (page d'avant) : lu, plus écrit
      /extra/<jour>/<enfant>_<id> = "1|libellé" (tâches ponctuelles, comme ponctuel.js)
      /config/ponctuel/<id> = "1|libellé" (tâches gardées pour les redonner, comme ponctuel.js)
      /config/ecran/<AAAAMMJJ><enfant> = "motif"
      /bilan/argent/<enfant> = "10|semaine" ou "40|mois"
-   Une tâche retirée garde une date de fin : elle compte encore dans le bilan des jours d'avant.
+   Une tâche retirée garde une date de fin : elle compte encore dans le bilan des jours d'avant ; remise ou changée de moment,
+   elle reçoit une nouvelle entrée et l'ancienne garde ses jours. Un formulaire enregistre seulement si la tâche n'a pas changé
+   sur l'autre appareil depuis son ouverture ; une conversion (ponctuelle ↔ récurrente) écrit les tâches ponctuelles une fois
+   les réglages envoyés, et pas pour un enfant dont l'enregistrement a été refusé.
    JavaScript ancien (ES5).
    ================================================================ */
 (function(){
@@ -44,7 +47,11 @@
     if(!m) return null;
     try{ return decodeURIComponent(m[1]); }catch(e){ return null; }
   }
-  function go(href){ location.href = href; }
+  // Une conversion attend l'envoi des réglages avant d'écrire ses tâches ponctuelles (afterConfig) : on ne quitte pas la page avant
+  function go(href){
+    if(ui && ui.busy){ ui.after = href; flash("Enregistrement en cours…"); return; }
+    location.href = href;
+  }
   function link(text, href){
     var a = el("a", null, text); a.href = href;
     a.onclick = function(e){ if(e && e.preventDefault) e.preventDefault(); go(href); };
@@ -113,7 +120,7 @@
   var today = new Date(), todayStr = C.ymd(today);
   var KID_K = "maison:reglages:kid";
   var ui = {kid: "jeremy", filter: "", banDays: {}, banKids: {}, banMotif: "", banTouched: false, confirm: null,
-            money: null, sport: null, sportKid: null, edit: null, form: null, code: null};
+            money: null, sport: null, sportKid: null, edit: null, form: null, code: null, busy: 0, after: null};
   try{ var savedKid = localStorage.getItem(KID_K); if(savedKid && K[savedKid]) ui.kid = savedKid; }catch(e0){}
   if(qs("kid") && K[qs("kid")]) ui.kid = qs("kid");
   ui.banDays[todayStr] = 1;   // « Aujourd'hui » par défaut ; le premier jour touché remplace ce choix
@@ -165,6 +172,8 @@
   function parseDay(str){ var p = str.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function addDaysTo(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
   var yesterdayStr = C.ymd(addDaysTo(today, -1)), tomorrowStr = C.ymd(addDaysTo(today, 1)), lastDayStr = C.ymd(addDaysTo(today, 183));
+  // dernier jour d'une tâche « 1 fois le week-end » retirée aujourd'hui : le vendredi si on est dimanche (elle ne compte plus pour ce week-end)
+  var weEndStr = today.getDay() === 0 ? C.ymd(addDaysTo(today, -2)) : yesterdayStr;
   function dayText(str){
     var d = parseDay(str), name = C.DAY_NAMES[d.getDay()] + " " + d.getDate() + " " + C.MONTHS[d.getMonth()];
     if(str === todayStr) return "Aujourd'hui · " + name;
@@ -240,7 +249,14 @@
     }
     return -1;
   }
-  function indexR(list, r){ for(var i = 0; i < list.length; i++){ if(list[i].r === r) return i; } return -1; }
+  function countR(list, r){ var n = 0, i; for(i = 0; i < list.length; i++){ if(list[i].r === r) n++; } return n; }
+  // La ligne de cet enfant pour une tâche commune (C.allTasks : son entrée en cours, sinon sa dernière finie, sinon la tâche
+  // de départ) ; null s'il ne l'a ni au départ ni dans ses réglages
+  function rowFor(kid, r){
+    var rows = C.allTasks(K[kid], todayStr), i;
+    for(i = 0; i < rows.length; i++){ if(rows[i].item && rows[i].item.r === r) return rows[i]; }
+    return null;
+  }
   // Jours où la tâche peut tomber (0 = dimanche) : deux tâches du même nom au même moment ne se gênent pas si leurs jours ne se croisent pas
   function daysOf(x){ return x.we ? [6, 0] : (x.d && x.d.length ? x.d : [0, 1, 2, 3, 4, 5, 6]); }
   function overlap(a, b){
@@ -253,9 +269,9 @@
     var lines = [], byKey = {};
     KIDS.forEach(function(kid){
       var own = ownList(kid);
-      C.allTasks(K[kid]).forEach(function(row){
+      C.allTasks(K[kid], todayStr).forEach(function(row){
         var x = row.x;
-        if(row.hidden || x.f) return;   // pas pour lui (masquée par la page d'avant, ou retirée)
+        if(row.hidden || x.f) return;   // pas pour lui (masquée par la page d'avant, ou retirée : au plus tard aujourd'hui)
         var ident = row.item ? "c:" + row.item.r : "o:" + x.b + ":" + x.k, key = ident + "#" + sigOf(x), line = byKey[key];
         if(!line){ line = byKey[key] = {key: key, item: row.item, x: copyTask(x), pos: row.pos, members: []}; lines.push(line); }
         line.members.push({kid: kid, row: row, ref: row.i >= 0 ? refOf(own, row.i) : null});
@@ -268,6 +284,13 @@
     if(!line) return null;
     for(var i = 0; i < line.members.length; i++){ if(line.members[i].kid === kid) return line.members[i]; }
     return null;
+  }
+  function kidsOf(line){ return line.members.map(function(m){ return m.kid; }).join(","); }
+  // La ligne du formulaire relue maintenant (même clé) : null si elle a disparu, ou si ses enfants ne sont plus ceux de l'ouverture
+  // du formulaire (l'autre parent l'a modifiée ou retirée entre-temps : on n'écrit rien, sinon on remettrait ce qu'il vient d'enlever)
+  function freshLine(f){
+    var key = f.line.key, l = taskLines().filter(function(x){ return x.key === key; })[0];
+    return (l && kidsOf(l) === f.startKids) ? l : null;
   }
   function kidChips(kids){
     var w = el("span", "kids");
@@ -298,7 +321,7 @@
     var lines = taskLines();
     if(ui.edit && ui.edit !== "new" && ui.edit.indexOf("one:") !== 0){
       var still = lines.filter(function(l){ return l.key === ui.edit; }).length;
-      if(!still) closeForm();   // changée ou retirée sur l'autre appareil pendant qu'on la modifiait
+      if(!still){ closeForm(); flash(MOVED); }   // changée ou retirée sur l'autre appareil pendant qu'on la modifiait
     }
     if(ui.filter) lines = lines.filter(function(l){ return !!memberOf(l, ui.filter) || l.key === ui.edit; });
     C.OWN_BLOCKS.forEach(function(b){
@@ -336,7 +359,7 @@
     ui.edit = line ? line.key : "new";
     ui.form = {line: line, one: null, sport: isSport(line), l: x ? x.l : "", n: x ? x.n || "" : "", e: x ? x.e || "" : "", b: x ? x.b : "",
                kids: {}, mode: x ? modeOf(x) : "every", d: x && x.d ? x.d.slice() : [], s: !!(x && x.s), v: !!(x && x.v), o: !!(x && x.o),
-               dates: {}, dateTouched: false};
+               dates: {}, dateTouched: false, startKids: line ? kidsOf(line) : ""};
     if(line) line.members.forEach(function(m){ ui.form.kids[m.kid] = 1; });
     else if(ui.filter) ui.form.kids[ui.filter] = 1;   // liste filtrée sur un enfant : la nouvelle tâche est pour lui
     ui.confirm = null; savedAt = 0;
@@ -346,7 +369,7 @@
   function openOne(e){
     ui.edit = "one:" + e.id;
     ui.form = {line: null, one: e, sport: false, l: e.label, n: "", e: "", b: "", kids: {}, mode: "dates", d: [], s: false, v: false, o: !e.must,
-               dates: {}, dateTouched: true};
+               dates: {}, dateTouched: true, oneSig: oneSig(e)};
     keys(e.kids).forEach(function(k){ ui.form.kids[k] = 1; });
     keys(e.days).forEach(function(d){ if(d >= todayStr) ui.form.dates[d] = 1; });
     ui.confirm = null; savedAt = 0;
@@ -460,7 +483,7 @@
       var key = "rmline:" + ui.edit, armed = ui.confirm === key;
       box.appendChild(btn(armed ? "Appuie encore : la retirer à tous" : "Retirer cette tâche", "bad", function(){
         if(!needFresh("config") || (f.one && !needFresh("extra"))) return;
-        twoTap(key, function(){ if(f.one ? removeOne(f.one) : removeLine(f.line)){ closeForm(); } });
+        twoTap(key, function(){ if(f.one ? removeOneForm(f) : removeLine(f)){ closeForm(); } });
       }));
     }
     return box;
@@ -468,55 +491,72 @@
 
   // ---- Enregistrer : on calcule d'abord la nouvelle liste de chaque enfant, puis on écrit ce qui a changé ----
   // L'écriture ne part que si la base a encore la liste lue (sinon elle est abandonnée et signalée, voir sync.js).
+  // Les tâches masquées de la page d'avant (cachees) ne sont plus écrites : une entrée de sa liste redonne la tâche à l'enfant.
   function states(){
     var out = {};
     KIDS.forEach(function(kid){
-      var g = S.getGroup("config", kid), list = ownList(kid), hid = hiddenOf(kid);
-      out[kid] = {list: list, hid: hid, raw: g.taches || null, rawH: g.cachees || null,
-                  start: JSON.stringify(list.map(pack)), startH: JSON.stringify(hid)};
+      var g = S.getGroup("config", kid), list = ownList(kid);
+      out[kid] = {list: list, raw: g.taches || null, start: JSON.stringify(list.map(pack))};
     });
     return out;
   }
-  // Tâches à lui retirées depuis plus de 60 jours : effacées (les communes retirées restent : sinon celle de départ reviendrait)
+  // Le ménage de la liste d'un enfant quand elle est réécrite (la base refuse plus de 8000 signes) : une tâche à lui finie depuis plus
+  // de 60 jours est effacée ; une entrée de tâche commune finie depuis plus de 60 jours aussi, si une autre entrée de la même tâche
+  // finit plus tard ; sinon elle est réduite à l'essentiel (elle reste : sans elle, la tâche de départ reviendrait)
   function tidy(list){
-    var limit = C.ymd(addDaysTo(today, -60));
-    return list.filter(function(x){ return x.r || !x.f || x.f >= limit; });
-  }
-  function commit(sts){
-    var plans = [], big = null;
-    KIDS.forEach(function(kid){
-      var s = sts[kid], json = JSON.stringify(tidy(s.list).map(pack));
-      if(json.length > 7500) big = kid;
-      plans.push({kid: kid, s: s, json: json, hj: JSON.stringify(s.hid)});
+    var limit = C.ymd(addDaysTo(today, -60)), out = [];
+    list.forEach(function(x){
+      if(!x.f || x.f >= limit){ out.push(x); return; }
+      if(!x.r) return;
+      for(var i = 0; i < list.length; i++){ if(list[i] !== x && list[i].r === x.r && (!list[i].f || list[i].f > x.f)) return; }
+      out.push({r: x.r, k: x.k, b: x.b, l: x.l, f: x.f});
     });
-    if(big){ flash("Trop de tâches pour " + kidName(big) + " : retire-en d'abord une. Rien n'a été enregistré."); return false; }
+    return out;
+  }
+  // Une liste qui grossirait au-delà de 7900 signes est refusée ici (la base en refuse plus de 8000) ; une liste qui ne grossit pas
+  // passe toujours. Rend {kids, json, lost} (enfants écrits, leur nouvelle liste, abandons déjà relevés avant l'envoi), ou null.
+  var MAX_LIST = 7900;
+  function commit(sts){
+    var plans = [], big = null, out = {kids: [], json: {}, lost: S.pendingConflicts ? S.pendingConflicts() : []};
+    KIDS.forEach(function(kid){
+      var s = sts[kid], json;
+      if(JSON.stringify(s.list.map(pack)) === s.start) return;   // rien de changé pour lui : sa liste n'est pas réécrite
+      json = JSON.stringify(tidy(s.list).map(pack));
+      if(json === s.start) return;
+      if(json.length > MAX_LIST && json.length > (s.raw ? s.raw.length : 0)) big = big || kid;
+      plans.push({kid: kid, s: s, json: json});
+    });
+    if(big){ flash("Trop de tâches enregistrées pour " + kidName(big) + " : rien n'a été enregistré (les tâches retirées depuis plus de 60 jours s'effacent d'elles-mêmes)."); return null; }
     plans.forEach(function(p){
-      if(p.json !== p.s.start) S.setConfig(p.kid, "taches", p.json, p.s.raw);
-      if(p.hj !== p.s.startH) S.setConfig(p.kid, "cachees", p.s.hid.length ? p.hj : null, p.s.rawH);
+      S.setConfig(p.kid, "taches", p.json, p.s.raw);
+      out.kids.push(p.kid); out.json[p.kid] = p.json;
     });
     savedAt = Date.now();
-    return true;
+    return out;
   }
   // Clé de coche libre pour une tâche à lui (ni une autre de ses tâches de ce moment, ni une tâche commune de ce moment)
   function newKey(kid, block, label, list, skip){
     var base = (C.taskKey(label) || "tache").slice(0, 37), k = base, n = 2, used = {};
     list.forEach(function(x, i){ if(i !== skip && x.b === block) used[x.k] = 1; });
-    C.allTasks(K[kid]).forEach(function(r){ if(r.i < 0 && r.x.b === block) used[r.x.k] = 1; });
+    C.allTasks(K[kid], todayStr).forEach(function(r){ if(r.i < 0 && r.x.b === block) used[r.x.k] = 1; });
     if(block === "avant19") used.Viderlelavevaisselle = 1;   // réservée à la tâche du lave-vaisselle (pages sans la tuile)
     while(used[k]){ k = base + n; n++; }
     return k;
   }
-  // Même nom au même moment de la journée, les mêmes jours, pour cet enfant : c'est un doublon
+  // Même nom au même moment de la journée, des jours qui se croisent, pour cet enfant : un doublon ("dup", refusé).
+  // Une tâche qui finit aujourd'hui compte encore (elle est dans sa journée aujourd'hui) : si le doublon n'est qu'avec elle ("end"),
+  // la nouvelle entrée part de demain (nouvelle tâche, enfant ajouté, ponctuelle devenue récurrente). "" : pas de doublon.
   function duplicate(kid, x, line){
-    var norm = H.norm(x.l), rows = C.allTasks(K[kid]), m = memberOf(line, kid), i, r;
+    var norm = H.norm(x.l), rows = C.allTasks(K[kid], todayStr), m = memberOf(line, kid), res = "", i, r;
     for(i = 0; i < rows.length; i++){
       r = rows[i];
-      if(r.hidden || r.x.f || r.x.b !== x.b || H.norm(r.x.l) !== norm) continue;
-      if(line && line.item && r.item && r.item.r === line.item.r) continue;   // la même tâche commune (une seule par enfant)
-      if(m && m.ref && r.i >= 0 && !r.x.r && r.x.k === m.ref.k && r.x.b === m.ref.b) continue;   // la sienne, celle qu'on modifie
-      if(overlap(r.x, x)) return true;
+      if(r.hidden || (r.x.f && r.x.f < todayStr) || r.x.b !== x.b || H.norm(r.x.l) !== norm || !overlap(r.x, x)) continue;
+      if(line && line.item && r.item && r.item.r === line.item.r) continue;   // la même tâche commune (une ligne par enfant)
+      if(m && !line.item && r.i >= 0 && r.i === m.row.i) continue;            // la sienne, celle qu'on modifie
+      if(r.x.f !== todayStr) return "dup";
+      res = "end";
     }
-    return false;
+    return res;
   }
   function fields(f){
     return {e: clean(f.e, 8), l: H.cap(clean(f.l, 80)), n: clean(f.n, 120), b: f.b,
@@ -527,90 +567,131 @@
     return a.b === b.b && (a.e || "") === (b.e || "") && a.l === b.l && (a.n || "") === (b.n || "") && daysSig(a) === daysSig(b) &&
            !!a.s === !!b.s && !!a.v === !!b.v && !!a.o === !!b.o;
   }
-  // La tâche finit pour cet enfant le jour fDate (hier : elle n'apparaît plus dès aujourd'hui) ; elle compte encore dans le bilan avant
+  // Premier jour d'une nouvelle entrée : aujourd'hui ; demain si le même nom finit aujourd'hui dans sa journée (clash "end")
+  // et qu'elle tomberait aujourd'hui
+  function startOf(kid, x, clash){
+    x.c = todayStr;
+    if(clash === "end" && C.entryOnDay(K[kid], x, today)) x.c = tomorrowStr;
+    return x.c;
+  }
+  // Dernier jour d'une tâche retirée aujourd'hui : hier (elle n'apparaît plus dès aujourd'hui), le vendredi pour une tâche
+  // « 1 fois le week-end » retirée un dimanche (elle ne compte plus pour ce week-end)
+  function endDay(x){ return x.we ? weEndStr : yesterdayStr; }
+  // L'entrée i de la liste finit le jour fDate (elle compte encore dans le bilan avant) ; commencée après ce jour, elle n'a rien
+  // à garder et part, sauf l'entrée d'une tâche commune que l'enfant a au départ, si c'est la seule (sinon celle de départ reviendrait)
+  function endEntry(list, i, fDate, r, hasDef){
+    var x = list[i];
+    if(x.f && x.f <= fDate) return;   // déjà finie avant
+    if(x.c && x.c > fDate && !(r && hasDef && countR(list, r) === 1)){ list.splice(i, 1); return; }
+    x.f = fDate;
+  }
+  // La tâche de la ligne finit pour cet enfant (m : sa place sur la ligne, relue juste avant), le jour fDate ou, sans fDate, endDay :
+  // seule son entrée en cours finit, celles d'avant gardent leurs jours
   function endFor(s, kid, line, m, fDate){
+    var x;
     if(line.item){
-      var oi = indexR(s.list, line.item.r), rx = copyTask(m.row.x);
-      rx.r = line.item.r; rx.f = fDate;
-      if(oi >= 0) s.list[oi] = rx; else s.list.push(rx);
+      if(m.row.i >= 0){ endEntry(s.list, m.row.i, fDate || endDay(m.row.x), line.item.r, !!C.catDefault(line.item, C.kidCfg(K[kid]))); return true; }
+      x = copyTask(m.row.x); x.r = line.item.r; x.f = fDate || endDay(x);   // la tâche de départ finit : une entrée le dit
+      s.list.push(x);
       return true;
     }
     var idx = findTask(s.list, m.ref);
     if(idx === -1) return false;
-    if(s.list[idx].c && s.list[idx].c > fDate) s.list.splice(idx, 1);   // ajoutée après : rien à garder
-    else s.list[idx].f = fDate;
+    endEntry(s.list, idx, fDate || endDay(s.list[idx]), null, false);
     return true;
   }
   var MOVED = "Cette tâche vient d'être modifiée ou retirée sur un autre appareil : rien n'a été changé. Vérifie et refais si besoin.";
+  function moved(){ flash(MOVED); closeForm(); render(); }
 
-  // Tâche récurrente modifiée, ou nouvelle (line null)
+  // Une tâche commune pour cet enfant. want : il la garde ou la reçoit ; m : il était sur la ligne modifiée ; clash : voir duplicate.
+  // Qu'il l'ait déjà se lit sur sa ligne à lui (rowFor), même sur une autre ligne (autre précision) : il garde alors son début et sa
+  // clé de coche. Retirée hier (ou vendredi, voir endDay), elle est rouverte : ses jours d'avant restent comptés.
+  function saveCommon(s, kid, item, x0, want, m, clash){
+    if(!want){ if(m) endFor(s, kid, {item: item}, m); return; }
+    var def = C.catDefault(item, C.kidCfg(K[kid])), row = rowFor(kid, item.r), old;
+    var cur = (row && !row.hidden && (!row.x.f || row.x.f >= endDay(row.x))) ? row : null;
+    var nx = {r: item.r, k: "", b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: "", f: ""};
+    if(cur && cur.x.b === x0.b){   // il l'a à ce moment : modifiée sur place (même début, mêmes coches)
+      nx.k = cur.x.k; nx.c = cur.x.c || "";
+      if(cur.i < 0){ if(!sameAs(nx, def)) s.list.push(nx); return; }   // tâche de départ : une entrée seulement si elle change
+      // revenue à celle de départ : l'entrée s'efface (jamais si la tâche de départ est masquée par la page d'avant, ni s'il en a d'autres)
+      if(def && !nx.c && nx.k === def.k && sameAs(nx, def) && countR(s.list, item.r) === 1 && hiddenOf(kid).indexOf(def.b + "_" + def.k) === -1) s.list.splice(cur.i, 1);
+      else s.list[cur.i] = nx;
+      return;
+    }
+    if(cur){   // il l'a à un autre moment : elle y finit (ses jours d'avant restent), une nouvelle entrée part d'aujourd'hui
+      if(cur.i >= 0) endEntry(s.list, cur.i, endDay(cur.x), item.r, !!def);
+      else { old = copyTask(cur.x); old.r = item.r; old.f = endDay(old); s.list.push(old); }
+    }
+    // enfant ajouté (ou remis, ou tâche changée de moment) : à partir d'aujourd'hui, de demain si le même nom finit aujourd'hui
+    nx.k = x0.b === item.b ? (def ? def.k : C.taskKey(x0.l)) : newKey(kid, x0.b, x0.l, s.list, -1);
+    startOf(kid, nx, clash);
+    s.list.push(nx);
+  }
+  // Tâche récurrente modifiée, ou nouvelle (line null) ; line : relue juste avant (freshLine)
   function saveLine(f, line){
     var x0 = fields(f), kids = pickedKids(f), sts = states(), names = [], lost = false, dup = null;
     KIDS.forEach(function(kid){
       if(lost || dup) return;
-      var s = sts[kid], want = kids.indexOf(kid) !== -1, m = memberOf(line, kid);
-      if(want && duplicate(kid, x0, line)){ dup = kid; return; }
+      var s = sts[kid], want = kids.indexOf(kid) !== -1, m = memberOf(line, kid), clash = want ? duplicate(kid, x0, line) : "";
+      if(clash === "dup"){ dup = kid; return; }
       if(line && line.item){   // tâche commune
-        var item = line.item, cfg = C.kidCfg(K[kid]), def = C.catDefault(item, cfg), oi = indexR(s.list, item.r), cur = oi >= 0 ? s.list[oi] : null;
-        if(m && (m.row.i >= 0) !== !!cur){ lost = true; return; }
-        var hidId = def ? def.b + "_" + def.k : null, hi = hidId ? s.hid.indexOf(hidId) : -1;
-        if(want){
-          var nx = {r: item.r, b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: "", f: ""};
-          if(x0.b === item.b) nx.k = def ? def.k : (cur ? cur.k : C.taskKey(x0.l));
-          else nx.k = (cur && cur.b === x0.b) ? cur.k : newKey(kid, x0.b, x0.l, s.list, oi);
-          // il l'avait déjà au même moment : il garde son début ; enfant ajouté, ou autre moment (nouvelle coche) : à partir d'aujourd'hui
-          nx.c = (m && m.row.x.b === x0.b) ? (cur ? cur.c || "" : "") : todayStr;
-          if(def && !nx.c && nx.k === def.k && sameAs(nx, def)){ if(oi >= 0) s.list.splice(oi, 1); }   // revenue à celle de départ
-          else if(oi >= 0) s.list[oi] = nx;
-          else s.list.push(nx);
-          if(hi >= 0) s.hid.splice(hi, 1);
-          names.push(kidName(kid));
-        } else if(m) endFor(s, kid, line, m, yesterdayStr);
+        saveCommon(s, kid, line.item, x0, want, m, clash);
+        if(want) names.push(kidName(kid));
         return;
       }
       // tâche à lui (ou nouvelle tâche)
-      var idx = m ? findTask(s.list, m.ref) : -1;
+      var idx = m ? findTask(s.list, m.ref) : -1, base, nx;
       if(m && idx === -1){ lost = true; return; }
       if(want){
-        if(idx >= 0){
-          var cx = s.list[idx], same = cx.b === x0.b;
-          s.list[idx] = {k: same ? cx.k : newKey(kid, x0.b, x0.l, s.list, idx), b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o,
-                         c: same ? cx.c || "" : todayStr, f: ""};
-        } else {
-          var base = line ? line.x.k : C.taskKey(x0.l), k2 = newKey(kid, x0.b, x0.l, s.list, -1);
-          if(line && base && newKey(kid, x0.b, base, s.list, -1) === base) k2 = base;   // même clé que chez les autres enfants, si elle est libre chez lui
-          s.list.push({k: k2, b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: todayStr, f: ""});
+        nx = {k: "", b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: "", f: ""};
+        if(idx >= 0 && s.list[idx].b === x0.b){   // même moment : modifiée sur place (même début, mêmes coches)
+          nx.k = s.list[idx].k; nx.c = s.list[idx].c || "";
+          s.list[idx] = nx;
+        } else if(idx >= 0){   // autre moment : l'ancienne finit (elle compte encore avant), une nouvelle part d'aujourd'hui (nouvelle coche)
+          endEntry(s.list, idx, endDay(s.list[idx]), null, false);
+          nx.k = newKey(kid, x0.b, x0.l, s.list, -1);
+          startOf(kid, nx, clash);
+          s.list.push(nx);
+        } else {   // nouvelle tâche, ou enfant ajouté : même clé que chez les autres enfants, si elle est libre chez lui
+          base = line ? line.x.k : "";
+          nx.k = (base && newKey(kid, x0.b, base, s.list, -1) === base) ? base : newKey(kid, x0.b, x0.l, s.list, -1);
+          startOf(kid, nx, clash);
+          s.list.push(nx);
         }
         names.push(kidName(kid));
-      } else if(m) endFor(s, kid, line, m, yesterdayStr);
+      } else if(m) endFor(s, kid, line, m);
     });
-    if(lost){ flash(MOVED); closeForm(); render(); return false; }
+    if(lost){ moved(); return false; }
     if(dup){ flash(kidName(dup) + " a déjà « " + x0.l + " » à ce moment de la journée, ces jours-là."); return false; }
     if(!commit(sts)) return false;
     flash("✓ « " + x0.l + " » enregistrée" + (names.length ? " pour " + names.join(", ") : "") + ".");
     return true;
   }
-  // Le circuit de sport : seulement pour qui (le reste dans 🏋️ Le sport)
+  // Le circuit de sport : seulement pour qui (le reste dans 🏋️ Le sport). Remis : rouvert s'il vient d'être retiré (hier), sinon
+  // une nouvelle entrée à partir d'aujourd'hui (les jours d'avant le retrait restent comptés)
   function saveSportKids(f, line){
     var kids = pickedKids(f), sts = states(), item = line.item;
     KIDS.forEach(function(kid){
-      var s = sts[kid], m = memberOf(line, kid), want = kids.indexOf(kid) !== -1, oi = indexR(s.list, item.r);
-      var def = C.catDefault(item, C.kidCfg(K[kid])), hi = s.hid.indexOf(def.b + "_" + def.k), nx;
-      if(want && !m){   // remis : compte à partir d'aujourd'hui
-        nx = copyTask(def); nx.c = todayStr;
-        if(oi >= 0) s.list[oi] = nx; else s.list.push(nx);
-        if(hi >= 0) s.hid.splice(hi, 1);
-      } else if(!want && m) endFor(s, kid, line, m, yesterdayStr);
+      var s = sts[kid], m = memberOf(line, kid), want = kids.indexOf(kid) !== -1, row, nx;
+      if(want && !m){
+        row = rowFor(kid, item.r);
+        if(row && row.i >= 0 && row.x.f && row.x.f >= endDay(row.x)){ s.list[row.i].f = ""; return; }
+        nx = copyTask(C.catDefault(item, C.kidCfg(K[kid]))); nx.r = item.r; nx.c = todayStr;
+        s.list.push(nx);
+      } else if(!want && m) endFor(s, kid, line, m);
     });
     if(!commit(sts)) return false;
     flash("✓ Circuit de sport : " + (kids.length ? kids.map(kidName).join(", ") : "plus personne") + ".");
     return true;
   }
   // Retirer une tâche récurrente à tous ses enfants (elle compte encore dans le bilan des jours d'avant)
-  function removeLine(line){
-    var sts = states(), lost = false;
-    line.members.forEach(function(m){ if(!endFor(sts[m.kid], m.kid, line, m, yesterdayStr)) lost = true; });
-    if(lost){ flash(MOVED); return false; }
+  function removeLine(f){
+    var line = freshLine(f), sts, lost = false;
+    if(!line){ flash(MOVED); return true; }
+    sts = states();
+    line.members.forEach(function(m){ if(!endFor(sts[m.kid], m.kid, line, m)) lost = true; });
+    if(lost){ flash(MOVED); return true; }
     if(!commit(sts)) return false;
     flash("« " + line.x.l + " » retirée pour " + line.members.map(function(m){ return kidName(m.kid); }).join(", ") + ".");
     return true;
@@ -652,13 +733,22 @@
     });
     return out;
   }
+  // Empreinte d'une tâche ponctuelle (nom, avant l'écran, jours et enfants) : a-t-elle changé depuis l'ouverture du formulaire ?
+  function oneSig(e){
+    return e.label + "|" + (e.must ? 1 : 0) + "|" + keys(e.days).sort().map(function(d){ return d + ":" + e.days[d].slice().sort().join(","); }).join(";");
+  }
+  // La tâche ponctuelle du formulaire relue maintenant : null si elle a disparu ou changé sur l'autre appareil entre-temps
+  function freshOne(f){
+    var id = f.one.id, e = oneOffs().filter(function(x){ return x.id === id; })[0];
+    return (e && oneSig(e) === f.oneSig) ? e : null;
+  }
   function renderOneOffs(){
     var box = $("oneoffs");
     box.innerHTML = "";
     box.appendChild(el("h2", null, "⭐ Tâches ponctuelles à venir"));
     if(!S.known("extra")){ loading(box, "les tâches ponctuelles", "extra"); return; }
     var all = oneOffs();
-    if(ui.edit && ui.edit.indexOf("one:") === 0 && !all.filter(function(e){ return "one:" + e.id === ui.edit; }).length) closeForm();
+    if(ui.edit && ui.edit.indexOf("one:") === 0 && !all.filter(function(e){ return "one:" + e.id === ui.edit; }).length){ closeForm(); flash(MOVED); }
     var list = all.filter(function(e){ return !ui.filter || e.kids[ui.filter] || "one:" + e.id === ui.edit; });
     if(!list.length) box.appendChild(el("div", "empty", "Aucune tâche ponctuelle à venir" + (ui.filter ? " pour " + kidName(ui.filter) : "") + "."));
     else box.appendChild(el("div", "sh-sub", "✎ pour en changer les jours ou les enfants, ou la rendre récurrente (tous les jours, certains jours de la semaine…)."));
@@ -686,69 +776,140 @@
     flash("« " + e.label + " » retirée (aujourd'hui et à venir).");
     return true;
   }
-  // Tâche ponctuelle modifiée (jours, enfants, libellé, avant l'écran) : même identifiant, donc les coches d'aujourd'hui restent
-  function saveOne(f){
-    var e = f.one, label = H.cap(clean(f.l, 80)), kids = pickedKids(f), days = pickedDates(f), must = !f.o, value = (must ? "1" : "0") + "|" + label, keep = {};
+  function removeOneForm(f){
+    var e = freshOne(f);
+    if(!e){ flash(MOVED); return true; }
+    return removeOne(e);
+  }
+  // Ce que l'enfant a déjà aujourd'hui : une tâche de ce nom (n : sans majuscules ni accents, comme H.norm) dans sa journée habituelle
+  function inDayToday(kid, n){
+    return C.buildTasks(K[kid], today, addDaysTo(today, 1)).some(function(t){ return H.norm(t.raw || t.label) === n; });
+  }
+  // … ou une tâche ponctuelle de ce nom aujourd'hui
+  function oneOffToday(kid, n){
+    var g = S.getGroup("extra", todayStr), k, v;
+    for(k in g){
+      if(!has(g, k) || k.indexOf(kid + "_") !== 0) continue;
+      v = String(g[k]);
+      if(H.norm(v.indexOf("|") === 1 ? v.slice(2) : v) === n) return true;
+    }
+    return false;
+  }
+  // Les tâches ponctuelles d'une conversion partent après les réglages : on attend que la file d'envoi soit vide (15 s au plus ;
+  // au-delà, elles partent quand même, derrière eux dans la file), puis on laisse de côté l'enfant dont l'enregistrement vient d'être
+  // refusé (l'autre parent avait changé ses tâches entre-temps) : il garde ses tâches telles quelles, sans la moitié du changement.
+  function afterConfig(plan, done){
+    var t0 = Date.now();
+    ui.busy++;
+    (function wait(){
+      if(plan.kids.length && S.pendingCount() > 0 && Date.now() - t0 < 15000){ setTimeout(wait, 100); return; }
+      var lost = S.pendingConflicts ? S.pendingConflicts() : [], refused = {}, h;
+      plan.kids.forEach(function(kid){
+        var p = "config/" + kid + "/taches";
+        // abandon relevé pendant l'envoi ; déjà relevé avant (pas encore vu) : seulement si la base n'a pas la nouvelle liste
+        if(lost.indexOf(p) !== -1 && (plan.lost.indexOf(p) === -1 || S.getGroup("config", kid).taches !== plan.json[kid])) refused[kid] = 1;
+      });
+      ui.busy--;
+      done(refused);
+      if(!ui.busy && ui.after){ h = ui.after; ui.after = null; go(h); }
+    })();
+  }
+  // « Rien n'a changé pour Nina : ses tâches venaient d'être changées sur un autre appareil. »
+  function refusedText(refused){
+    var n = KIDS.filter(function(k){ return refused[k]; }).map(kidName);
+    if(!n.length) return "";
+    return " Rien n'a changé pour " + n.join(", ") + " : " + (n.length > 1 ? "leurs" : "ses") + " tâches venaient d'être changées sur un autre appareil.";
+  }
+  // Tâche ponctuelle modifiée (jours, enfants, libellé, avant l'écran) : même identifiant, donc les coches d'aujourd'hui restent.
+  // Jamais de ponctuelle neuve aujourd'hui pour un enfant qui a déjà ce nom dans sa journée (comme la conversion) ; celle qui existe
+  // reste, ou part, comme le dit le formulaire.
+  function saveOne(f, e){
+    var label = H.cap(clean(f.l, 80)), kids = pickedKids(f), days = pickedDates(f), must = !f.o, value = (must ? "1" : "0") + "|" + label;
+    var keep = {}, n = H.norm(label), skipped = [];
     days.forEach(function(d){ kids.forEach(function(k){ keep[d + "/" + k] = 1; }); });
     keys(e.days).forEach(function(d){
       if(d < todayStr) return;
       e.days[d].forEach(function(k){ if(!keep[d + "/" + k]) S.setExtra(d, k + "_" + e.id, null); });
     });
-    days.forEach(function(d){ kids.forEach(function(k){ S.setExtra(d, k + "_" + e.id, value); }); });
+    days.forEach(function(d){
+      kids.forEach(function(k){
+        if(d === todayStr && (e.days[d] || []).indexOf(k) === -1 && inDayToday(k, n)){ skipped.push(kidName(k)); return; }
+        S.setExtra(d, k + "_" + e.id, value);
+      });
+    });
     remember(label, must);
-    flash("✓ « " + label + " » : " + kids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + ".");
+    flash("✓ « " + label + " » : " + kids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + "." +
+          (skipped.length ? " Pas aujourd'hui pour " + skipped.join(", ") + " : déjà dans " + (skipped.length > 1 ? "leur" : "sa") + " journée." : ""));
     return true;
   }
-  // Tâche ponctuelle → récurrente : ses dates après aujourd'hui sont retirées ; celle d'aujourd'hui reste, et la récurrente
-  // part de demain pour un enfant qui l'a aujourd'hui (si elle tombait aujourd'hui)
-  function oneToRecurring(f){
-    var e = f.one, x0 = fields(f), kids = pickedKids(f), sts = states(), dup = null, todayKids = e.days[todayStr] || [];
+  // Tâche ponctuelle → récurrente : ses dates après aujourd'hui sont retirées ; celle d'aujourd'hui reste, et la récurrente part de
+  // demain pour un enfant qui a déjà ce nom aujourd'hui (cette ponctuelle, une autre, ou une récurrente qui finit aujourd'hui), si elle
+  // tombait aujourd'hui
+  function oneToRecurring(f, e){
+    var x0 = fields(f), kids = pickedKids(f), sts = states(), dup = null, todayKids = e.days[todayStr] || [], n = H.norm(x0.l), plan, drops = [];
     kids.forEach(function(kid){
       if(dup) return;
-      if(duplicate(kid, x0, null)){ dup = kid; return; }
-      var s = sts[kid], x = {k: newKey(kid, x0.b, x0.l, s.list, -1), b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: todayStr, f: ""};
-      if(todayKids.indexOf(kid) !== -1 && C.entryOnDay(K[kid], x, today)) x.c = tomorrowStr;
+      var clash = duplicate(kid, x0, null);
+      if(clash === "dup"){ dup = kid; return; }
+      var s = sts[kid], x = {k: newKey(kid, x0.b, x0.l, s.list, -1), b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: "", f: ""};
+      startOf(kid, x, (clash === "end" || todayKids.indexOf(kid) !== -1 || oneOffToday(kid, n)) ? "end" : "");
       s.list.push(x);
     });
     if(dup){ flash(kidName(dup) + " a déjà « " + x0.l + " » à ce moment de la journée, ces jours-là."); return false; }
-    if(!commit(sts)) return false;
-    keys(e.days).forEach(function(d){ if(d > todayStr) e.days[d].forEach(function(k){ S.setExtra(d, k + "_" + e.id, null); }); });
-    flash("✓ « " + x0.l + " » est maintenant récurrente pour " + kids.map(kidName).join(", ") + " (" + when(x0).toLowerCase() + ").");
+    if(!(plan = commit(sts))) return false;
+    keys(e.days).forEach(function(d){ if(d > todayStr) e.days[d].forEach(function(k){ drops.push([d, k]); }); });
+    flash("Enregistrement…");
+    afterConfig(plan, function(refused){
+      var okKids = kids.filter(function(k){ return !refused[k]; });
+      drops.forEach(function(p){ if(!refused[p[1]]) S.setExtra(p[0], p[1] + "_" + e.id, null); });
+      flash((okKids.length ? "✓ « " + x0.l + " » est maintenant récurrente pour " + okKids.map(kidName).join(", ") + " (" + when(x0).toLowerCase() + ")."
+                           : "« " + x0.l + " » : rien n'a été enregistré.") + refusedText(refused));
+    });
     return true;
   }
-  // Tâche récurrente → ponctuelle : elle quitte sa journée habituelle (hier), sauf aujourd'hui si aujourd'hui est choisi
-  // et qu'elle y était déjà (pas de ponctuelle en double ce jour-là) ; elle rejoint les tâches gardées
+  // Tâche récurrente → ponctuelle : elle quitte sa journée habituelle (hier), sauf aujourd'hui si aujourd'hui est choisi et qu'elle
+  // y était déjà ; jamais de ponctuelle aujourd'hui pour un enfant qui a déjà ce nom dans sa journée. Elle rejoint les tâches gardées.
   function lineToDates(f, line){
     var label = H.cap(clean(f.l, 80)), kids = pickedKids(f), days = pickedDates(f), must = !f.o, value = (must ? "1" : "0") + "|" + label;
-    var sts = states(), id = newId(), stay = {}, lost = false;
+    var sts = states(), id = newId(), stay = {}, had = {}, lost = false, n = H.norm(label), writes = [], plan;
+    kids.forEach(function(k){ had[k] = inDayToday(k, n); });   // avant le changement
     line.members.forEach(function(m){
       var keepToday = days.indexOf(todayStr) !== -1 && kids.indexOf(m.kid) !== -1 && C.entryOnDay(K[m.kid], m.row.x, today);
-      if(!endFor(sts[m.kid], m.kid, line, m, keepToday ? todayStr : yesterdayStr)) lost = true;
+      if(!endFor(sts[m.kid], m.kid, line, m, keepToday ? todayStr : null)) lost = true;
       if(keepToday) stay[m.kid] = 1;
     });
-    if(lost){ flash(MOVED); closeForm(); render(); return false; }
-    if(!commit(sts)) return false;
-    days.forEach(function(d){ kids.forEach(function(k){ if(!(d === todayStr && stay[k])) S.setExtra(d, k + "_" + id, value); }); });
-    remember(label, must);
-    flash("✓ « " + label + " » : tâche ponctuelle pour " + kids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + ".");
+    if(lost){ moved(); return false; }
+    if(!(plan = commit(sts))) return false;
+    days.forEach(function(d){ kids.forEach(function(k){ if(!(d === todayStr && (stay[k] || had[k]))) writes.push([d, k]); }); });
+    flash("Enregistrement…");
+    afterConfig(plan, function(refused){
+      var okKids = kids.filter(function(k){ return !refused[k]; });
+      writes.forEach(function(p){ if(!refused[p[1]]) S.setExtra(p[0], p[1] + "_" + id, value); });
+      if(okKids.length) remember(label, must);
+      flash((okKids.length ? "✓ « " + label + " » : tâche ponctuelle pour " + okKids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + "."
+                           : "« " + label + " » : rien n'a été enregistré.") + refusedText(refused));
+    });
     return true;
   }
   function saveForm(){
-    var f = ui.form, ok = false;
+    var f = ui.form, ok = false, line = null, one = null;
     if(!f || Date.now() - savedAt < 1500) return;   // double appui
     if(!needFresh("config")) return;
     if((f.one || f.mode === "dates") && !needFresh("extra")) return;
-    if(f.sport) ok = saveSportKids(f, f.line);
+    // relues maintenant : la ligne, ou la tâche ponctuelle, a pu changer sur l'autre appareil depuis l'ouverture du formulaire
+    if(f.line && !(line = freshLine(f))){ moved(); return; }
+    if(f.one && !(one = freshOne(f))){ moved(); return; }
+    if(f.sport) ok = saveSportKids(f, line);
     else {
       var label = H.cap(clean(f.l, 80));
       if(!label){ flash("Écris la tâche."); return; }
       if(!pickedKids(f).length){ flash(f.line || f.one ? "Choisis au moins un enfant (ou « Retirer cette tâche »)." : "Choisis au moins un enfant."); return; }
       if(f.mode === "dates"){
         if(!pickedDates(f).length){ flash("Choisis au moins un jour."); return; }
-        ok = f.one ? saveOne(f) : lineToDates(f, f.line);
+        ok = one ? saveOne(f, one) : lineToDates(f, line);
       } else {
         if(!f.b){ flash("Choisis le moment de la journée."); return; }
-        ok = f.one ? oneToRecurring(f) : saveLine(f, f.line);
+        ok = one ? oneToRecurring(f, one) : saveLine(f, line);
       }
     }
     if(ok){ savedAt = Date.now(); closeForm(); render(); }
@@ -1153,7 +1314,7 @@
   showLost();
   // page restée ouverte la nuit : « aujourd'hui » doit changer (pas sous les doigts de quelqu'un qui écrit)
   setInterval(function(){
-    if(C.ymd(new Date()) !== todayStr && !typing()){ location.reload(); return; }
+    if(C.ymd(new Date()) !== todayStr && !typing() && !ui.busy){ location.reload(); return; }
     if(document.hidden) return;   // page masquée : rien à redessiner (l'attente de la base ne compte qu'à l'écran)
     renderStatus();
     if((ui.waitShown || !S.fresh("config") || !S.fresh("bilan")) && !typing()) render();   // « Chargement… », puis la base, ou le message d'erreur

@@ -142,7 +142,11 @@
   //                            d'école seulement, we = 1 fois le week-end, o = facultative, c = premier jour (AAAA-MM-JJ),
   //                            f = dernier jour (tâche retirée : elle compte encore dans le bilan des jours d'avant),
   //                            r = repère de la tâche commune qu'elle remplace pour cet enfant (CATALOG) : même clé k, donc mêmes coches.
-  // /config/<enfant>/cachees = JSON ["matin_Fairemonlit", …] : tâches communes masquées pour cet enfant (page d'avant le 29/11 ; toujours lu)
+  //                            Plusieurs entrées pour un même r (retirée puis remise, changée de moment de la journée) : leurs dates
+  //                            ne se chevauchent pas, chacune compte pour ses jours ; dès qu'il en a une, la tâche de départ ne revient plus.
+  //                            « En rentrant » (b = rentrant) : jours d'école seulement, pour toute tâche.
+  // /config/<enfant>/cachees = JSON ["matin_Fairemonlit", …] : tâches communes masquées pour cet enfant (page d'avant le 29/11 ;
+  //                            toujours lu, plus écrit : une entrée r redonne la tâche à l'enfant)
   // /config/ecran/<AAAAMMJJ><enfant> = "motif" : journée sans écran décidée par les parents
   // Sans réglage enregistré (ou appareil pas connecté), CATALOG et children.js font foi.
   var SPORT_NUM = {rounds:[1,20], reps:[1,50], plankSets:[1,10], plankSec:[3,600], plankPause:[0,300], jjSets:[1,10], jjReps:[1,100], jjPause:[0,600],
@@ -274,6 +278,9 @@
   ];
   var CAT_BY_R={}, CAT_POS={}, OWN_POS={};
   CATALOG.forEach(function(item, i){ if(item.own) OWN_POS[item.own]=i; else { CAT_BY_R[item.r]=item; CAT_POS[item.r]=i; } });
+  function hasKey(o, k){ return Object.prototype.hasOwnProperty.call(o, k); }
+  // La tâche commune de ce repère (null : pas dans le catalogue)
+  function catItem(r){ return (r && hasKey(CAT_BY_R, r)) ? CAT_BY_R[r] : null; }
 
   // La tâche commune telle qu'au départ pour cet enfant, au format des réglages (null : il ne l'a pas au départ)
   function catDefault(item, cfg){
@@ -353,16 +360,31 @@
   function entryOn(x, dow, td, school, schoolT, isWeekend){
     if(x.c && td<x.c) return false;      // ajoutée après ce jour-là (bilan d'une semaine passée)
     if(x.f && td>x.f) return false;      // retirée avant ce jour-là : elle compte encore pour les jours d'avant
+    if(x.b==="rentrant" && !school) return false;   // « En rentrant » : jours d'école seulement (tâche commune modifiée comprise)
     if(x.d && x.d.indexOf(dow)===-1) return false;
     if(x.s && !school) return false;
     if(x.v && !schoolT) return false;    // veille d'un jour d'école
     if(x.we && !isWeekend) return false; // « 1 fois le week-end » = samedi OU dimanche
     return true;
   }
-  // Tâches communes modifiées pour cet enfant : repère -> son entrée (la première, s'il y en avait deux)
-  function overrides(own){ var o={}; own.forEach(function(x){ if(x.r && !o[x.r]) o[x.r]=x; }); return o; }
+  // Tâches communes modifiées pour cet enfant : repère -> ses entrées, dans l'ordre de sa liste (plusieurs si elle a été
+  // retirée puis remise, ou changée de moment de la journée : chacune compte pour ses dates)
+  function overrides(own){
+    var o={};
+    own.forEach(function(x){ if(catItem(x.r)){ if(!hasKey(o, x.r)) o[x.r]=[]; o[x.r].push(x); } });
+    return o;
+  }
+  // L'entrée qui représente une tâche commune dans les réglages : celle en cours (pas finie avant le jour td ;
+  // s'il y en a plusieurs, celle qui commence le plus tard), sinon la dernière finie
+  function pickEntry(list, td){
+    var best=null, i, x;
+    for(i=0;i<list.length;i++){ x=list[i]; if(!(x.f && x.f<td) && (!best || (x.c||"")>=(best.c||""))) best=x; }
+    if(best) return best;
+    for(i=0;i<list.length;i++){ x=list[i]; if(!best || x.f>=best.f) best=x; }
+    return best;
+  }
   // Tâche commune modifiée restée à son moment : elle prend la place de la tâche d'origine (pas celle de ses tâches à lui)
-  function atHome(x){ var it=x.r?CAT_BY_R[x.r]:null; return !!(it && it.b===x.b); }
+  function atHome(x){ var it=catItem(x.r); return !!(it && it.b===x.b); }
 
   // opts.noOwn : sans ses tâches à lui ni les tâches communes modifiées ; opts.keepHidden : garde les tâches communes masquées (marquées hidden)
   function buildTasks(cfg, today, tomorrow, opts){
@@ -380,7 +402,7 @@
     // Tâche réglée par les parents (la sienne, ou une tâche commune modifiée pour lui), à sa place dans le bloc
     function pushConf(x){
       if(!on(x)) return;
-      var item=x.r?CAT_BY_R[x.r]:null, href=(item && item.href)?item.href(cfg):null;
+      var item=catItem(x.r), href=(item && item.href)?item.href(cfg):null;
       var task={block:x.b, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
                 note:x.n?(safe?esc(x.n):x.n):undefined, scope:x.we?"weekend":"daily", optional:!!x.o,
                 key:x.k, raw:x.l, own:true};
@@ -395,19 +417,22 @@
         own.forEach(function(x){ if(x.b===item.own && !atHome(x)) pushConf(x); });
         return;
       }
-      var ov=ovr[item.r], x, task, h;
+      var ovs=hasKey(ovr, item.r)?ovr[item.r]:null, x, task, h;
       if(item.special==="fallback"){   // lave-vaisselle : jamais modifié
         t.push({block:item.b, emoji:item.e, label:item.l, note:item.n, fallback:true});
         return;
       }
       if(item.special==="sport"){      // circuit du jour (ouvre la page d'exercices) : seuls ses enfants se règlent ici, le reste dans le sport
-        if(ov && !on(ov)) return;      // retiré pour cet enfant
+        if(ovs && !ovs.some(on)) return;   // réglé pour cet enfant, et aucune de ses entrées ne couvre ce jour (retiré)
         var sp=cfg.sport||{}, sportMust=(cfg.sportDays||[3,0]).indexOf(dow)!==-1;   // obligatoire : mercredi et dimanche, sauf réglage des parents
-        t.push({block:"sport", emoji:item.e, label:item.l, note:sportText(sp)+(sportMust?"":" · si j'en ai envie"),
-                optional:!sportMust, href:item.href(cfg), linkLabel:item.ll});
+        task={block:"sport", emoji:item.e, label:item.l, note:sportText(sp)+(sportMust?"":" · si j'en ai envie"),
+              optional:!sportMust, href:item.href(cfg), linkLabel:item.ll};
+        if(ovs) task.conf=true;        // remis par les parents : plus masqué par la page d'avant
+        t.push(task);
         return;
       }
-      if(ov){ if(ov.b===item.b) pushConf(ov); return; }   // modifiée pour lui (autre moment : à la place de ses tâches à lui de ce moment)
+      // modifiée pour lui : ses entrées restées à ce moment, chacune pour ses dates (les autres : avec ses tâches à lui de leur moment)
+      if(ovs){ ovs.forEach(function(o){ if(o.b===item.b) pushConf(o); }); return; }
       x=catDefault(item, cfg);
       if(!x || !on(x)) return;
       task={block:item.b, emoji:item.e, label:x.l};
@@ -428,7 +453,7 @@
       var id=task.block+"_"+(task.key!=null?task.key:taskKey(task.label));
       seen[id]=(seen[id]||0)+1;
       task.id=seen[id]>1?id+"_"+seen[id]:id;
-      if(!task.own && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant (page d'avant)
+      if(!task.own && !task.conf && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant (page d'avant)
     });
     var live=houseLive(cfg.key);
     return t.filter(function(task){ return (opts.keepHidden || !task.hidden) && !(task.fallback && live); });
@@ -437,16 +462,23 @@
   // Toutes les tâches d'un enfant, pour la page des réglages, dans l'ordre de la journée (tous les jours confondus) :
   // [{x : la tâche au format des réglages, i : sa place dans la liste de l'enfant (-1 : tâche commune telle qu'au départ),
   //   item : la tâche commune (sinon null), hidden : masquée par la page d'avant, pos : rang dans la journée}].
-  // Le lave-vaisselle n'y est pas (tuile de la maison).
-  function allTasks(cfgRaw){
-    var cfg=kidCfg(cfgRaw), own=cfg.own||[], ovr=overrides(own), hid=cfg.hidden||[], out=[];
+  // Une tâche commune modifiée a une ligne, son entrée en cours au jour td (AAAA-MM-JJ, aujourd'hui par défaut ; voir pickEntry),
+  // sinon sa dernière entrée finie (à la page de la montrer comme retirée). Le lave-vaisselle n'y est pas (tuile de la maison).
+  function allTasks(cfgRaw, td){
+    var cfg=kidCfg(cfgRaw), own=cfg.own||[], ovr=overrides(own), hid=cfg.hidden||[], out=[], cur={}, r;
+    td=td||ymd(now());
+    for(r in ovr){ if(hasKey(ovr, r)) cur[r]=pickEntry(ovr[r], td); }
     CATALOG.forEach(function(item, p){
       if(item.own){
-        own.forEach(function(x, i){ if(x.b===item.own && !atHome(x)) out.push({x:x, i:i, item:(x.r && CAT_BY_R[x.r]) || null, pos:p+(i+1)/1000}); });
+        own.forEach(function(x, i){
+          if(x.b!==item.own || atHome(x)) return;
+          if(x.r && hasKey(cur, x.r) && cur[x.r]!==x) return;   // une autre entrée de cette tâche commune la représente
+          out.push({x:x, i:i, item:catItem(x.r), pos:p+(i+1)/1000});
+        });
         return;
       }
       if(item.special==="fallback") return;
-      var ov=ovr[item.r], x;
+      var ov=hasKey(cur, item.r)?cur[item.r]:null, x;
       if(ov){ if(ov.b===item.b) out.push({x:ov, i:own.indexOf(ov), item:item, pos:p}); return; }
       x=catDefault(item, cfg);
       if(x) out.push({x:x, i:-1, item:item, pos:p, hidden:hid.indexOf(x.b+"_"+x.k)!==-1});
@@ -456,7 +488,6 @@
   // La tâche x (au format des réglages) tombe-t-elle ce jour-là pour cet enfant ?
   function entryOnDay(cfgRaw, x, day){
     var cfg=kidCfg(cfgRaw), dow=day.getDay(), school=dayState(day,cfg).school;
-    if(x.b==="rentrant" && !school && !(x.r && atHome(x))) return false;   // ses tâches « en rentrant » : jours d'école seulement
     return entryOn(x, dow, ymd(day), school, dayState(addDays(day,1),cfg).school, dow===0||dow===6);
   }
 

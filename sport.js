@@ -178,7 +178,7 @@
   }
 
   // ---- Chronomètre : enchaîne une liste d'étapes (temps, puis pause, puis temps...) ----
-  var tick=null, audio=null;
+  var tick=null, audio=null, running=null;   // running : la boîte du chrono en cours
   function beep(){
     try{
       var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
@@ -191,6 +191,7 @@
   }
   function stopTimer(){
     if(tick){ clearInterval(tick); tick=null; }
+    running=null;
     var all=document.querySelectorAll(".timer"), i;
     for(i=0;i<all.length;i++) all[i].className="timer";
   }
@@ -199,10 +200,11 @@
     try{ var AC=window.AudioContext||window.webkitAudioContext; if(AC && !audio) audio=new AC(); }catch(e){}
     var idx=0, big=box.querySelector(".big"), lbl=box.querySelector(".lbl"), nx=box.querySelector(".nx"), okb=box.querySelector(".okb");
     box.querySelector(".stop").onclick=stopTimer;
+    running=box;
     function begin(){
       if(okb){ okb.style.display="none"; okb.onclick=null; }
       big.className="big";
-      if(idx>=list.length){ box.className="timer show end"; lbl.textContent="Terminé !"; big.textContent="✓"; nx.textContent=""; tick=null; return; }
+      if(idx>=list.length){ box.className="timer show end"; lbl.textContent="Terminé !"; big.textContent="✓"; nx.textContent=""; tick=null; running=null; return; }
       var it=list[idx], left=it.sec;
       box.className="timer show"+(it.kind==="pause"?" resting":"");
       lbl.textContent=it.label; big.textContent=left;
@@ -235,10 +237,11 @@
     chipEls[ci].onclick=function(){
       var id=this.getAttribute("data-id"), on=!get(id);
       setChip(id,on);
-      // jumping jacks : la pause se lance toute seule après une série cochée (sauf la dernière)
-      var m=/^jj(\d+)$/.exec(id);
-      if(on && m && parseInt(m[1],10)<jSets && jPause>0){
-        runList(document.getElementById("timerJJ"),[{label:"Pause avant la série "+(parseInt(m[1],10)+1),sec:jPause,kind:"pause"}]);
+      // jumping jacks : la pause se lance toute seule après une série cochée (sauf la dernière), sauf si un autre chrono tourne
+      // (le circuit, les planches : il ne doit pas s'arrêter)
+      var m=/^jj(\d+)$/.exec(id), jjBox=document.getElementById("timerJJ");
+      if(on && m && parseInt(m[1],10)<jSets && jPause>0 && (!tick || running===jjBox)){
+        runList(jjBox,[{label:"Pause avant la série "+(parseInt(m[1],10)+1),sec:jPause,kind:"pause"}]);
       }
     };
   }
