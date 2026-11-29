@@ -396,13 +396,33 @@
     var isWeekend=(dow===0||dow===6);
     var restDay=isRestDay(today);   // jours de repos : « Avant 19 h » ne conditionne pas les écrans
     var own=opts.noOwn?[]:(cfg.own||[]), safe=!!cfg.ownFromConf, ovr=overrides(own);
-    var t=[], away=[];   // away : tâches communes modifiées qui ne seraient pas là ce jour-là sans le réglage des parents (identifiants)
+    // Pour les identifiants : away, tâches qui ne seraient pas là ce jour-là sans le réglage des parents ; near, tâches à lui à leur
+    // place seulement par une autre tâche de children.js de même clé (voir ownPlace)
+    var t=[], away=[], near=[], defs=null;
     function on(x){ return entryOn(x, dow, td, school, schoolT, isWeekend); }
+    // Une tâche à lui est à sa place ce jour-là si une tâche de children.js de même clé, au même moment et de même portée (jour ou
+    // « 1 fois le week-end ») y serait ; une tâche créée par les parents (aucune tâche de children.js de cette clé) aussi.
+    // 2 : celle de children.js de même rang parmi celles de même clé à ce moment (les deux Febreze de Nina, dans l'ordre de sa liste),
+    // 1 : une autre, 0 : pas à sa place
+    function ownPlace(x){
+      var i, d, n=0, j=-1, any=false, other=false, at=own.indexOf(x);
+      if(!defs) defs=defaultOwn(cfg);
+      for(i=0;i<at;i++){ if(own[i].b===x.b && own[i].k===x.k && !catItem(own[i].r)) n++; }
+      for(i=0;i<defs.length;i++){
+        d=defs[i];
+        if(d.k!==x.k) continue;
+        any=true;
+        if(d.b!==x.b) continue;
+        j++;
+        if(!!d.we===!!x.we && on(d)){ if(j===n) return 2; other=true; }
+      }
+      return !any ? 2 : (other ? 1 : 0);
+    }
 
     // Tâche réglée par les parents (la sienne, ou une tâche commune modifiée pour lui), à sa place dans le bloc
     function pushConf(x){
       if(!on(x)) return;
-      var item=catItem(x.r), href=(item && item.href)?item.href(cfg):null, def;
+      var item=catItem(x.r), href=(item && item.href)?item.href(cfg):null, def, p;
       var task={block:x.b, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
                 note:x.n?(safe?esc(x.n):x.n):undefined, scope:x.we?"weekend":"daily", optional:!!x.o,
                 key:x.k, raw:x.l, own:true};
@@ -410,6 +430,9 @@
         task.common=item.r;
         def=catDefault(item, cfg);   // telle qu'au départ : pas pour lui, pas ce jour-là ou pas à ce moment, elle n'est pas à sa place
         if(!(def && def.b===x.b && on(def))) away.push(task);
+      } else {
+        p=ownPlace(x);
+        if(p===0) away.push(task); else if(p===1) near.push(task);
       }
       if(href){ task.href=href; task.linkLabel=item.ll; }
       t.push(task);
@@ -451,9 +474,10 @@
 
     // Identifiant stable : bloc + libellé (le même samedi et dimanche, sur tous les appareils) ;
     // pour ses tâches à lui et les tâches communes modifiées, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche).
-    // Deux tâches du même identifiant le même jour (le ménage du mercredi mis aussi le week-end, avec celui du week-end : même clé) :
-    // il reste à la première qui est à sa place ce jour-là (pas à une tâche commune que le réglage des parents y amène : voir away),
-    // qui garde ainsi ses coches ; les autres prennent _2, _3… dans l'ordre de la journée. Sans réglage des parents, rien ne change.
+    // Deux tâches du même identifiant le même jour (le ménage du mercredi mis aussi le week-end, avec celui du week-end : même clé ;
+    // de même les deux Febreze de Nina) : il reste à la première qui est à sa place ce jour-là (pas à une tâche que le réglage des
+    // parents y amène : voir away ; une tâche à lui à sa place par sa propre tâche de children.js d'abord : voir near), qui garde ainsi
+    // ses coches ; les autres prennent _2, _3… dans l'ordre de la journée. Sans réglage des parents, rien ne change.
     var same={}, ids=[], hidden=cfg.hidden||[];
     t.forEach(function(task){
       task.scope=task.scope||"daily";
@@ -463,8 +487,10 @@
       same[id].push(task);
     });
     ids.forEach(function(id){
-      var g=same[id], first=0, n=2, i;
-      for(i=0;i<g.length;i++){ if(away.indexOf(g[i])===-1){ first=i; break; } }
+      var g=same[id], first=-1, n=2, i;
+      for(i=0;i<g.length && first<0;i++){ if(away.indexOf(g[i])===-1 && near.indexOf(g[i])===-1) first=i; }
+      for(i=0;i<g.length && first<0;i++){ if(away.indexOf(g[i])===-1) first=i; }
+      if(first<0) first=0;
       for(i=0;i<g.length;i++) g[i].id=i===first?id:id+"_"+(n++);
     });
     t.forEach(function(task){

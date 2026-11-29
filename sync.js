@@ -276,10 +276,26 @@
     }, 60);
   }
 
+  // Ce que l'appareil a écrit et qui n'est pas encore parti, dans l'ordre : chaque écriture de la file, puis celles qui la suivent
+  // (then, voir enqueue : les tâches ponctuelles des réglages d'un enfant), comme si elles étaient déjà dans la file à sa suite.
+  // Elles se voient ainsi sur l'appareil tant que les réglages ne sont pas partis, et disparaissent avec eux s'ils sont abandonnés.
+  var localOf = null, localOps = [];
+  function local(){
+    if(localOf === pending) return localOps;   // la file est remplacée (jamais modifiée sur place) à chaque changement
+    var out = [], i, j, t;
+    for(i = 0; i < pending.length; i++){
+      out.push(pending[i]);
+      t = pending[i].then;
+      for(j = 0; t && j < t.length; j++) out.push(t[j]);
+    }
+    localOf = pending; localOps = out;
+    return out;
+  }
+
   // Lecture : ce que l'appareil vient de cocher (file) d'abord, puis la base
   function get(p, kid, task){
-    var path = p + "/" + kid + "/" + task;
-    for(var i = pending.length - 1; i >= 0; i--){ if(pending[i].p === path) return pending[i].v; }
+    var path = p + "/" + kid + "/" + task, l = local();
+    for(var i = l.length - 1; i >= 0; i--){ if(l[i].p === path) return l[i].v; }
     var a = tree[p], b = a && a[kid];
     return (b && has(b, task)) ? b[task] : null;
   }
@@ -291,6 +307,7 @@
   // then (facultatif) : écritures simples [{p, v}] qui la suivent (réglages d'un enfant, puis ses tâches ponctuelles). Gardées avec
   // elle dans la file, elles y entrent à sa place quand elle est appliquée, et sont abandonnées avec elle : la page peut être
   // quittée entre-temps, la suivante finit l'envoi. Chacune garde l'id de l'écriture qui l'a apportée (o, voir sent).
+  // En attendant, les pages de l'appareil les voient déjà (voir local).
   var PATH_OK = /^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*$/;
   function newId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
   function enqueue(path, v, base, then){
@@ -319,12 +336,13 @@
     flush();
   }
   // Écritures abandonnées parce que la base avait changé entre-temps : gardées sur l'appareil (la page qui envoie la file
-  // n'est pas forcément celle où l'on a fait le changement), lues puis effacées par la page qui les affiche
+  // n'est pas forcément celle où l'on a fait le changement), lues puis effacées par la page qui les affiche.
+  // maybe : elle était peut-être déjà appliquée (partie, réponse perdue) ; celles qui la suivaient (then), elles, ne sont pas parties.
   function lostList(){ var l = load(LOST_K); return (l instanceof Array) ? l : []; }
-  function noteLost(path){
+  function noteLost(path, maybe){
     var l = lostList(), i;
     for(i = 0; i < l.length; i++){ if(l[i].p === path){ l.splice(i, 1); break; } }
-    l.push({p: path, t: Date.now()});
+    l.push(maybe ? {p: path, t: Date.now(), s: 1} : {p: path, t: Date.now()});
     save(LOST_K, l.slice(-20));
   }
   function set(p, kid, task, v){
@@ -384,12 +402,12 @@
     if(!signedIn()) return;
     enqueue("bilan/" + group + "/" + id, v, base);
   }
-  // Noms des groupes d'une racine annexe (ex. les jours de /extra), y compris ce que cet appareil vient d'écrire
+  // Noms des groupes d'une racine annexe (ex. les jours de /extra), y compris ce que cet appareil vient d'écrire (voir local)
   function groups(root){
-    var out = {}, k, i, p, segs, res = [];
+    var out = {}, k, i, p, segs, res = [], l = local();
     if(tree[root]){ for(k in tree[root]){ if(has(tree[root], k)) out[k] = 1; } }
-    for(i = 0; i < pending.length; i++){
-      p = pending[i].p;
+    for(i = 0; i < l.length; i++){
+      p = l[i].p;
       if(p.indexOf(root + "/") !== 0) continue;
       segs = p.split("/");
       if(segs.length >= 2 && segs[1]) out[segs[1]] = 1;
@@ -398,17 +416,17 @@
     res.sort();
     return res;
   }
-  // Tous les éléments d'un groupe (ce que la base a envoyé, avec par-dessus ce que cet appareil vient d'écrire)
+  // Tous les éléments d'un groupe (ce que la base a envoyé, avec par-dessus ce que cet appareil vient d'écrire, voir local)
   function getGroup(root, group){
-    var out = {}, base = tree[root] && tree[root][group], k, i, pre = root + "/" + group + "/", p, id;
+    var out = {}, base = tree[root] && tree[root][group], k, i, pre = root + "/" + group + "/", p, id, l = local();
     if(base){ for(k in base){ if(has(base, k)) out[k] = base[k]; } }
-    for(i = 0; i < pending.length; i++){
-      p = pending[i].p;
-      if(p === root + "/" + group){ if(pending[i].v == null) out = {}; continue; }   // groupe vidé d'un coup
+    for(i = 0; i < l.length; i++){
+      p = l[i].p;
+      if(p === root + "/" + group){ if(l[i].v == null) out = {}; continue; }   // groupe vidé d'un coup
       if(p.indexOf(pre) !== 0) continue;
       id = p.slice(pre.length);
       if(id.indexOf("/") !== -1) continue;
-      if(pending[i].v == null) delete out[id]; else out[id] = pending[i].v;
+      if(l[i].v == null) delete out[id]; else out[id] = l[i].v;
     }
     return out;
   }
@@ -446,7 +464,7 @@
     if(kept.length !== pending.length){ writeQ(kept); notify(); }
     if(!pending.length) return;
     var h = pending[0];
-    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alts: h.alts};
+    inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alts: h.alts, s: !!h.s};
     send(inflight);
   }
   // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps).
@@ -511,7 +529,8 @@
             // la base a déjà exactement cette valeur (réponse d'un envoi précédent perdue, ou même changement fait ailleurs) : c'est fait
             if(sameValue(j, op.v)){ inflight = null; sent(op, true); netDown = false; notify(); flush(); return; }
             if(!sameValue(j, op.b) && !inList(j, op.alts)){
-              inflight = null; sent(op, false); noteLost(op.p); notify(); flush(); return;
+              // déjà partie (elle, ou une écriture qu'elle remplace : alts), la réponse perdue : peut-être appliquée, puis changée ailleurs
+              inflight = null; sent(op, false); noteLost(op.p, op.s || !!(op.alts && op.alts.length)); notify(); flush(); return;
             }
             op.checked = true; send(op);
           } else if((st === 401 || st === 403) && !op.retried){
@@ -925,6 +944,14 @@
       return out;
     },
     pendingConflicts: function(){ return lostList().map(function(x){ return x.p; }); },
+    // Abandonnée alors qu'elle était peut-être déjà appliquée (réponse perdue, puis changée ailleurs) : « peut-être à moitié »
+    lostMaybe: function(path){ var l = lostList(), i; for(i = 0; i < l.length; i++){ if(l[i].p === path) return !!l[i].s; } return false; },
+    // Une de ces écritures (chemins) attend-elle encore dans la file de l'appareil, elle ou une écriture qui la suit (then) ?
+    pendingAny: function(paths){
+      var l = local(), i;
+      for(i = 0; i < l.length; i++){ if(indexOf(paths, l[i].p) !== -1) return true; }
+      return false;
+    },
     // Ce qu'une écriture des parents modifiait, dit en clair (« le sport de Liam »)
     describe: function(path){
       var s = String(path).split("/"), kids = window.CHILDREN || {};
