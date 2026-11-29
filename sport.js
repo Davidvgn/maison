@@ -1,7 +1,9 @@
 /* ================================================================
    Page "Mon sport" : circuit du jour, illustré, adapté à chaque enfant.
    Réglages : children.js (champ "sport"), modifiables par les parents
-   dans la page Réglages (base, /config/<enfant>/sport). JavaScript ancien (ES5).
+   dans la page Réglages (base, /config/<enfant>/sport) : un exercice du circuit
+   réglé au temps fait apparaître « Lancer le circuit », un chrono qui enchaîne
+   exercices, pauses et tours. JavaScript ancien (ES5).
    ================================================================ */
 (function(){
   "use strict";
@@ -123,10 +125,24 @@
     return m+" min"+(s?" "+s+" s":"");
   }
 
+  // Circuit : chaque exercice en répétitions, ou au temps (réglages des parents) ; s'il y en a un au temps, le chrono enchaîne tout
+  var T=sp.t||{}, exPause=num(sp.exPause,10), roundPause=num(sp.roundPause,30);
+  var EXO_ORDER=[["Abdos","abdos"],["Biceps","biceps"],["Squats","squats"],["Épaules","epaules"]];
+  function exoSec(k){ var v=T[k]; return (typeof v==="number" && v>0)?v:0; }
+  var timedCircuit=EXO_ORDER.some(function(p){ return exoSec(p[1])>0; });
+  var mixed=timedCircuit && EXO_ORDER.some(function(p){ return !exoSec(p[1]); });
+  function exoAmount(k){ return exoSec(k)?dur(exoSec(k)):fois(reps); }
+
   var html='';
-  html+='<div class="step"><h2>1 · Le circuit : '+rounds+' tours</h2>'+
-    '<p class="what">Chaque exercice '+fois(reps)+', puis je recommence. Je coche chaque tour terminé.</p>'+
-    '<div class="exos">'+exo("Abdos","abdos",fois(reps))+exo("Biceps","biceps",fois(reps))+exo("Squats","squats",fois(reps))+exo("Épaules","epaules",fois(reps))+'</div>'+
+  html+='<div class="step"><h2>1 · Le circuit : '+rounds+' tour'+(rounds>1?'s':'')+'</h2>'+
+    '<p class="what">'+(timedCircuit
+      ? 'Je lance le circuit : le chrono enchaîne les exercices'+(exPause>0?' (avec '+dur(exPause)+' pour changer d\'exercice)':'')+
+        (rounds>1&&roundPause>0?', '+dur(roundPause)+' de pause entre deux tours':'')+', et coche chaque tour.'+
+        (mixed?' Pour un exercice en répétitions, j\'appuie sur « C\'est fait » quand j\'ai fini.':'')
+      : 'Chaque exercice '+fois(reps)+', puis je recommence. Je coche chaque tour terminé.')+'</p>'+
+    '<div class="exos">'+EXO_ORDER.map(function(p){ return exo(p[0],p[1],exoAmount(p[1])); }).join("")+'</div>'+
+    (timedCircuit?'<div class="btns"><button class="tbtn" id="circuitGo">▶ Lancer le circuit</button></div>'+
+      '<div class="timer" id="timerCircuit"><div class="lbl"></div><div class="big"></div><div class="nx"></div><button class="okb">✓ C\'est fait</button><button class="stop">■ Arrêter</button></div>':'')+
     chips("round",rounds,"Tour")+'</div>';
 
   html+='<div class="rest">😮‍💨 Pause · je bois un peu d\'eau</div>';
@@ -181,14 +197,27 @@
   function runList(box,list){
     stopTimer();
     try{ var AC=window.AudioContext||window.webkitAudioContext; if(AC && !audio) audio=new AC(); }catch(e){}
-    var idx=0, big=box.querySelector(".big"), lbl=box.querySelector(".lbl"), nx=box.querySelector(".nx");
+    var idx=0, big=box.querySelector(".big"), lbl=box.querySelector(".lbl"), nx=box.querySelector(".nx"), okb=box.querySelector(".okb");
     box.querySelector(".stop").onclick=stopTimer;
     function begin(){
+      if(okb){ okb.style.display="none"; okb.onclick=null; }
+      big.className="big";
       if(idx>=list.length){ box.className="timer show end"; lbl.textContent="Terminé !"; big.textContent="✓"; nx.textContent=""; tick=null; return; }
       var it=list[idx], left=it.sec;
       box.className="timer show"+(it.kind==="pause"?" resting":"");
       lbl.textContent=it.label; big.textContent=left;
       nx.textContent=(idx+1<list.length)?"Ensuite : "+list[idx+1].label:"";
+      if(it.manual && okb){   // exercice en répétitions : l'enfant dit quand il a fini (la page ne se recharge pas pendant ce temps)
+        big.className="big txt"; big.textContent=it.big||"";
+        okb.style.display="inline-block";
+        tick=setInterval(function(){}, 60000);
+        okb.onclick=function(){
+          okb.onclick=null; clearInterval(tick); tick=null; beep();
+          if(it.onEnd) it.onEnd();
+          idx++; begin();
+        };
+        return;
+      }
       tick=setInterval(function(){
         left--; big.textContent=left;
         if(left<=0){
@@ -213,6 +242,22 @@
       }
     };
   }
+  var circuitGo=document.getElementById("circuitGo");
+  if(circuitGo) circuitGo.onclick=function(){
+    var list=[{label:"Prépare-toi",sec:3,kind:"pause"}], r, i, p, sec, last, it;
+    function mark(n){ return function(){ setChip("round"+n,true); }; }
+    for(r=1;r<=rounds;r++){
+      for(i=0;i<EXO_ORDER.length;i++){
+        p=EXO_ORDER[i]; sec=exoSec(p[1]); last=(i===EXO_ORDER.length-1);
+        it=sec?{label:"Tour "+r+" / "+rounds+" · "+p[0], sec:sec}:{label:"Tour "+r+" / "+rounds+" · "+p[0]+" : "+fois(reps), manual:true, big:fois(reps)};
+        if(last) it.onEnd=mark(r);
+        list.push(it);
+        if(!last && exPause>0) list.push({label:"Pause "+dur(exPause), sec:exPause, kind:"pause"});
+      }
+      if(r<rounds && roundPause>0) list.push({label:"Pause avant le tour "+(r+1), sec:roundPause, kind:"pause"});
+    }
+    runList(document.getElementById("timerCircuit"),list);
+  };
   document.getElementById("plankGo").onclick=function(){
     var list=[{label:"Prépare-toi",sec:3,kind:"pause"}], i;
     function mk(n){ return function(){ setChip("plank"+n,true); }; }

@@ -462,6 +462,10 @@
         box.appendChild(row);
       });
     });
+    var more = el("div", "sh-sub");
+    more.appendChild(document.createTextNode("Pour rendre une de ces tâches récurrente (tous les jours, certains jours de la semaine…) : ✎ dans "));
+    more.appendChild(link("⚙️ Réglages › ⭐ Tâches ponctuelles à venir", "reglages.html?back=ponctuel.html"));
+    box.appendChild(more);
   }
   // Les jours passés depuis plus de 15 jours sont effacés (la page les ignore déjà).
   // Jamais sur la tablette partagée (la page s'ouvre sous le verrou : un enfant qui avance la date ne doit rien effacer),

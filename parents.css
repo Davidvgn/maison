@@ -31,6 +31,14 @@ input.code:focus{outline:none;border-color:var(--accent);}
 .check-line{display:flex;align-items:center;font-weight:700;margin:8px 0;line-height:1.25;}
 .check-line input{width:24px;height:24px;margin-right:10px;flex:none;}
 .btn.redo{background:#fdecec;color:#a12320;}
+/* Réglages : menu, enfants d'une tâche, exercices au temps */
+.menu{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px;}
+.menu .btn{flex:1 1 auto;}
+.kids{display:flex;flex:none;margin:0 6px;}
+.kids .kc{width:26px;height:26px;border-radius:50%;color:#fff;font-weight:800;font-size:.8rem;line-height:26px;text-align:center;margin-left:3px;}
+.exo-line select{width:auto;flex:none;}
+.exo-line input[type=number]{width:76px;}
+.exo-line .u{font-weight:800;color:var(--muted);}
 
 /* Bilan de la semaine */
 .week{display:flex;align-items:center;gap:8px;margin:0 0 12px;}

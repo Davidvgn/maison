@@ -1,16 +1,21 @@
 /* ================================================================
    Page des parents : les réglages (reglages.html), compte « famille » seulement.
-   - Journée sans écran : un ou plusieurs jours, un ou plusieurs enfants, un motif ;
-     l'écran est interdit toute la journée, même si toutes les tâches sont faites.
-   - Argent de poche de chaque enfant (pour le bilan de la semaine).
-   - Pour chaque enfant : son sport (tours, répétitions, durées, matériel, jours où il
-     est obligatoire), ses tâches à lui (ajouter, renommer, retirer, jours, facultative),
-     et les tâches communes masquées pour lui.
+   - 📋 Les tâches : toutes les tâches de la maison sur une liste, par moment de la journée,
+     une ligne par tâche avec ses jours et ses enfants. ✎ change tout : nom, précision, emoji,
+     pour qui, quels jours, à quel moment, facultative, retirer ; et passer une tâche récurrente
+     en tâche ponctuelle (certains jours précis). Les tâches communes aux trois (CATALOG,
+     chores-core.js) se modifient comme les autres : la tâche modifiée garde ses coches.
+   - ⭐ Les tâches ponctuelles à venir : les modifier, les rendre récurrentes, les retirer.
+   - 🏋️ Le sport de chaque enfant : tours, répétitions ou temps de chaque exercice, pauses,
+     planches, jumping jacks, matériel, jours où il est obligatoire (le chrono de sport.js suit).
+   - Journée sans écran, argent de poche (bilan de la semaine), code parent de l'appareil.
    Données (voir sync.js, chores-core.js, database.rules.json) :
-     /config/ecran/<AAAAMMJJ><enfant> = "motif"
      /config/<enfant>/sport | taches | cachees = JSON (format décrit dans chores-core.js)
+     /extra/<jour>/<enfant>_<id> = "1|libellé" (tâches ponctuelles, comme ponctuel.js)
+     /config/ponctuel/<id> = "1|libellé" (tâches gardées pour les redonner, comme ponctuel.js)
+     /config/ecran/<AAAAMMJJ><enfant> = "motif"
      /bilan/argent/<enfant> = "10|semaine" ou "40|mois"
-   Sans réglage enregistré, children.js fait foi ; « Revenir au réglage de départ » efface le réglage.
+   Une tâche retirée garde une date de fin : elle compte encore dans le bilan des jours d'avant.
    JavaScript ancien (ES5).
    ================================================================ */
 (function(){
@@ -25,7 +30,7 @@
   var EXO_NAMES = {abdos: "Abdos", biceps: "Biceps", squats: "Squats", epaules: "Épaules"};
   var NUM_NAMES = {rounds: "tours", reps: "répétitions", plankSets: "nombre de planches", plankSec: "durée de la planche",
                    plankPause: "pause de la planche", jjSets: "séries de jumping jacks", jjReps: "jumping jacks par série",
-                   jjPause: "pause des jumping jacks"};
+                   jjPause: "pause des jumping jacks", exPause: "pause entre deux exercices", roundPause: "pause entre deux tours"};
 
   function $(id){ return document.getElementById(id); }
   function el(tag, cls, text){
@@ -72,7 +77,7 @@
     for(var i = 0; i < parts.length; i++) m.appendChild(typeof parts[i] === "string" ? document.createTextNode(parts[i]) : parts[i]);
     gate.innerHTML = ""; gate.appendChild(m); app.style.display = "none";
   }
-  if(!S || !H || !C || !C.kidCfg){
+  if(!S || !H || !C || !C.kidCfg || !C.allTasks){
     stop([window.LOAD_FAILED ? "La page n'a pas pu se charger entièrement : recharge-la." : "La synchronisation n'a pas pu démarrer."]);
     return;
   }
@@ -107,12 +112,12 @@
   // ---- État de l'écran ----
   var today = new Date(), todayStr = C.ymd(today);
   var KID_K = "maison:reglages:kid";
-  var ui = {kid: "jeremy", banDays: {}, banKids: {}, banMotif: "", banTouched: false, confirm: null,
+  var ui = {kid: "jeremy", filter: "", banDays: {}, banKids: {}, banMotif: "", banTouched: false, confirm: null,
             money: null, sport: null, sportKid: null, edit: null, form: null, code: null};
   try{ var savedKid = localStorage.getItem(KID_K); if(savedKid && K[savedKid]) ui.kid = savedKid; }catch(e0){}
   if(qs("kid") && K[qs("kid")]) ui.kid = qs("kid");
   ui.banDays[todayStr] = 1;   // « Aujourd'hui » par défaut ; le premier jour touché remplace ce choix
-  var flashText = "", flashTimer = null, confirmTimer = null, armedAt = 0, pendingRender = false, pruned = false;
+  var flashText = "", flashTimer = null, confirmTimer = null, armedAt = 0, pendingRender = false, pruned = false, savedAt = 0;
 
   function flash(text){
     flashText = text;
@@ -159,10 +164,11 @@
   // ---- Dates ----
   function parseDay(str){ var p = str.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function addDaysTo(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  var yesterdayStr = C.ymd(addDaysTo(today, -1)), tomorrowStr = C.ymd(addDaysTo(today, 1)), lastDayStr = C.ymd(addDaysTo(today, 183));
   function dayText(str){
     var d = parseDay(str), name = C.DAY_NAMES[d.getDay()] + " " + d.getDate() + " " + C.MONTHS[d.getMonth()];
     if(str === todayStr) return "Aujourd'hui · " + name;
-    if(str === C.ymd(addDaysTo(today, 1))) return "Demain · " + name;
+    if(str === tomorrowStr) return "Demain · " + name;
     return cap(name);
   }
   function shortDay(str){ var d = parseDay(str); return DAY_SHORT[d.getDay()] + " " + d.getDate() + "/" + (d.getMonth() + 1); }
@@ -171,6 +177,583 @@
     return todayStr;
   }
   function keys(o){ var out = [], k; for(k in o){ if(has(o, k)) out.push(k); } return out; }
+
+  // ---- Menu : aller d'un coup à une partie de la page ----
+  function renderMenu(){
+    var box = $("menu");
+    box.innerHTML = "";
+    [["📋 Tâches", "tasks"], ["⭐ Ponctuelles", "oneoffs"], ["🏋️ Sport", "sport"], ["📵 Sans écran", "ban"], ["💰 Argent de poche", "money"], ["📱 Appareil", "device"]].forEach(function(p){
+      box.appendChild(btn(p[0], "sm ghost", function(){ var t = $(p[1]); if(t && t.scrollIntoView) t.scrollIntoView(); }));
+    });
+  }
+
+
+  // =============== 📋 Les tâches ===============
+  // Toutes les tâches de la maison sur une liste, par moment de la journée : une ligne par tâche, avec les enfants qui ont
+  // exactement le même réglage (sinon une ligne par réglage). Pour chaque enfant (C.allTasks) : les tâches communes telles
+  // qu'au départ ou modifiées pour lui (entrée avec r dans /config/<enfant>/taches), et ses tâches à lui.
+  function copyTask(x){
+    var o = {k: x.k, b: x.b, e: x.e || "", l: x.l, n: x.n || "", d: x.d ? x.d.slice() : null, s: !!x.s, v: !!x.v, we: !!x.we, o: !!x.o, c: x.c || "", f: x.f || ""};
+    if(x.r) o.r = x.r;
+    return o;
+  }
+  function ownList(kid){ return (C.kidCfg(K[kid]).own || []).map(copyTask); }
+  function hiddenOf(kid){ return (C.kidCfg(K[kid]).hidden || []).slice(); }
+  function pack(x){
+    var o = {k: x.k, b: x.b, l: x.l};
+    if(x.e) o.e = x.e;
+    if(x.n) o.n = x.n;
+    if(x.d) o.d = x.d;
+    if(x.s) o.s = 1;
+    if(x.v) o.v = 1;
+    if(x.we) o.we = 1;
+    if(x.o) o.o = 1;
+    if(x.c) o.c = x.c;
+    if(x.f) o.f = x.f;
+    if(x.r) o.r = x.r;
+    return o;
+  }
+  function daysSig(x){ return x.we ? "we" : ((x.d && x.d.length && x.d.length < 7) ? x.d.slice().sort(weekOrder).join(",") : "*"); }
+  function sigOf(x){ return [x.b, x.e || "", x.l, x.n || "", daysSig(x), x.s ? 1 : 0, x.v ? 1 : 0, x.o ? 1 : 0, x.c && x.c > todayStr ? x.c : ""].join("|"); }
+  function when(x){
+    var parts = [];
+    if(x.we) parts.push("1 fois le week-end");
+    else if(x.d && x.d.length && x.d.length < 7) parts.push(x.d.slice().sort(weekOrder).map(function(d){ return DAY_SHORT[d]; }).join(", "));
+    else if(!x.s && !x.v) parts.push("tous les jours");
+    if(x.s) parts.push("jours d'école");
+    if(x.v) parts.push("veille d'un jour d'école");
+    if(x.o) parts.push("facultative");
+    return cap(parts.join(" · "));
+  }
+  // Une tâche à lui se retrouve par son moment, sa clé et son rang parmi celles qui ont la même clé (le Febreze de Nina :
+  // le mercredi et une fois le week-end, même clé), pas par sa place dans la liste (l'autre parent a pu en changer une).
+  function refOf(list, i){
+    var n = 0, j;
+    for(j = 0; j < i; j++){ if(list[j].b === list[i].b && list[j].k === list[i].k) n++; }
+    return {b: list[i].b, k: list[i].k, n: n};
+  }
+  function findTask(list, ref){
+    var n = 0, i;
+    if(!ref) return -1;
+    for(i = 0; i < list.length; i++){
+      if(list[i].b === ref.b && list[i].k === ref.k){ if(n === (ref.n || 0)) return i; n++; }
+    }
+    return -1;
+  }
+  function indexR(list, r){ for(var i = 0; i < list.length; i++){ if(list[i].r === r) return i; } return -1; }
+  // Jours où la tâche peut tomber (0 = dimanche) : deux tâches du même nom au même moment ne se gênent pas si leurs jours ne se croisent pas
+  function daysOf(x){ return x.we ? [6, 0] : (x.d && x.d.length ? x.d : [0, 1, 2, 3, 4, 5, 6]); }
+  function overlap(a, b){
+    var da = daysOf(a), db = daysOf(b), i;
+    for(i = 0; i < da.length; i++){ if(db.indexOf(da[i]) !== -1) return true; }
+    return false;
+  }
+
+  function taskLines(){
+    var lines = [], byKey = {};
+    KIDS.forEach(function(kid){
+      var own = ownList(kid);
+      C.allTasks(K[kid]).forEach(function(row){
+        var x = row.x;
+        if(row.hidden || x.f) return;   // pas pour lui (masquée par la page d'avant, ou retirée)
+        var ident = row.item ? "c:" + row.item.r : "o:" + x.b + ":" + x.k, key = ident + "#" + sigOf(x), line = byKey[key];
+        if(!line){ line = byKey[key] = {key: key, item: row.item, x: copyTask(x), pos: row.pos, members: []}; lines.push(line); }
+        line.members.push({kid: kid, row: row, ref: row.i >= 0 ? refOf(own, row.i) : null});
+      });
+    });
+    lines.sort(function(a, b){ return a.pos - b.pos; });
+    return lines;
+  }
+  function memberOf(line, kid){
+    if(!line) return null;
+    for(var i = 0; i < line.members.length; i++){ if(line.members[i].kid === kid) return line.members[i]; }
+    return null;
+  }
+  function kidChips(kids){
+    var w = el("span", "kids");
+    KIDS.forEach(function(k){
+      if(kids.indexOf(k) === -1) return;
+      var c = el("span", "kc", kidName(k).charAt(0));
+      c.style.background = (K[k] && K[k].color) || "#34415c";
+      c.title = kidName(k);
+      w.appendChild(c);
+    });
+    return w;
+  }
+  function isSport(line){ return !!(line && line.item && line.item.special === "sport"); }
+
+  function renderTasks(){
+    var box = $("tasks");
+    box.innerHTML = "";
+    box.appendChild(el("h2", null, "📋 Les tâches"));
+    if(!S.known("config")){ loading(box, "les réglages"); return; }
+    box.appendChild(el("div", "sh-sub", "Toutes les tâches de la maison, par moment de la journée, avec les enfants qui les ont. ✎ pour en changer le nom, pour qui, les jours, le moment, ou la passer en tâche ponctuelle (certains jours précis). Une tâche modifiée garde ses coches."));
+    var fb = el("div", "chips");
+    [["", "Toute la maison"]].concat(KIDS.map(function(k){ return [k, kidName(k)]; })).forEach(function(p){
+      var on = ui.filter === p[0], b = btn(p[1], "chip" + (p[0] ? " kid" : "") + (on ? " on" : ""), function(){ ui.filter = p[0]; render(); });
+      if(p[0] && on && K[p[0]] && K[p[0]].color){ b.style.background = K[p[0]].color; b.style.borderColor = K[p[0]].color; }
+      fb.appendChild(b);
+    });
+    box.appendChild(fb);
+    var lines = taskLines();
+    if(ui.edit && ui.edit !== "new" && ui.edit.indexOf("one:") !== 0){
+      var still = lines.filter(function(l){ return l.key === ui.edit; }).length;
+      if(!still) closeForm();   // changée ou retirée sur l'autre appareil pendant qu'on la modifiait
+    }
+    if(ui.filter) lines = lines.filter(function(l){ return !!memberOf(l, ui.filter) || l.key === ui.edit; });
+    C.OWN_BLOCKS.forEach(function(b){
+      var rows = lines.filter(function(l){ return l.x.b === b; });
+      if(!rows.length) return;
+      box.appendChild(el("div", "sec", BLOCK_NAMES[b] + " · " + rows.length));
+      rows.forEach(function(line){
+        box.appendChild(taskRow(line));
+        if(ui.edit === line.key && ui.form) box.appendChild(taskForm());
+      });
+    });
+    if(ui.edit === "new" && ui.form) box.appendChild(taskForm());
+    else box.appendChild(btn("➕ Nouvelle tâche (tous les jours, ou certains jours de la semaine)", "ok wide", function(){ openForm(null); }));
+    var pl = el("div", "sh-sub");
+    pl.appendChild(document.createTextNode("Une tâche pour un jour précis seulement : "));
+    pl.appendChild(link("⭐ Tâche ponctuelle", "ponctuel.html?back=reglages.html"));
+    box.appendChild(pl);
+  }
+  function taskRow(line){
+    var x = line.x, row = el("div", "row" + (x.o ? " opt" : "")), nm = el("div", "nm", (x.e ? x.e + " " : "") + x.l);
+    var info = isSport(line) ? "Tous les jours · obligatoire les jours choisis dans 🏋️ Le sport" : when(x);
+    if(x.c && x.c > todayStr) info += " · à partir du " + shortDay(x.c);
+    nm.appendChild(el("small", null, info));
+    if(x.n && !isSport(line)) nm.appendChild(el("small", null, x.n));
+    row.appendChild(nm);
+    row.appendChild(kidChips(line.members.map(function(m){ return m.kid; })));
+    row.appendChild(btn("✎", "sm ghost", function(){ if(ui.edit === line.key){ closeForm(); render(); } else openForm(line); }));
+    return row;
+  }
+
+  // ---- Le formulaire (une tâche récurrente, une tâche ponctuelle, ou une nouvelle tâche) ----
+  function modeOf(x){ return x.we ? "we" : ((x.d && x.d.length && x.d.length < 7) ? "days" : "every"); }
+  function openForm(line){
+    var x = line ? line.x : null;
+    ui.edit = line ? line.key : "new";
+    ui.form = {line: line, one: null, sport: isSport(line), l: x ? x.l : "", n: x ? x.n || "" : "", e: x ? x.e || "" : "", b: x ? x.b : "",
+               kids: {}, mode: x ? modeOf(x) : "every", d: x && x.d ? x.d.slice() : [], s: !!(x && x.s), v: !!(x && x.v), o: !!(x && x.o),
+               dates: {}, dateTouched: false};
+    if(line) line.members.forEach(function(m){ ui.form.kids[m.kid] = 1; });
+    else if(ui.filter) ui.form.kids[ui.filter] = 1;   // liste filtrée sur un enfant : la nouvelle tâche est pour lui
+    ui.confirm = null; savedAt = 0;
+    render();
+    try{ var f = $("tLabel"); if(f) f.focus(); }catch(e){}
+  }
+  function openOne(e){
+    ui.edit = "one:" + e.id;
+    ui.form = {line: null, one: e, sport: false, l: e.label, n: "", e: "", b: "", kids: {}, mode: "dates", d: [], s: false, v: false, o: !e.must,
+               dates: {}, dateTouched: true};
+    keys(e.kids).forEach(function(k){ ui.form.kids[k] = 1; });
+    keys(e.days).forEach(function(d){ if(d >= todayStr) ui.form.dates[d] = 1; });
+    ui.confirm = null; savedAt = 0;
+    render();
+  }
+  function closeForm(){ ui.edit = null; ui.form = null; }
+  function pickedKids(f){ return KIDS.filter(function(k){ return f.kids[k]; }); }
+  function pickedDates(f){ return keys(f.dates).filter(function(d){ return d >= todayStr && d <= lastDayStr; }).sort(); }
+  function toggleFormDate(f, str, on){
+    if(str < todayStr || str > lastDayStr) return;
+    if(!f.dateTouched){ f.dateTouched = true; f.dates = {}; }
+    if(on === true) f.dates[str] = 1;
+    else if(f.dates[str]) delete f.dates[str];
+    else f.dates[str] = 1;
+    render();
+  }
+  function datePicker(box, f){
+    var quick = el("div", "chips"), seenQ = {};
+    [["Aujourd'hui", todayStr], ["Demain", tomorrowStr], ["Samedi", nextDow(6)], ["Dimanche", nextDow(0)]].forEach(function(q){
+      if(seenQ[q[1]]) return;
+      seenQ[q[1]] = 1;
+      quick.appendChild(btn(q[0], "chip" + (f.dates[q[1]] ? " on" : ""), function(){ toggleFormDate(f, q[1]); }));
+    });
+    box.appendChild(quick);
+    var other = el("div", "fl");
+    other.appendChild(el("span", null, "Autre jour :"));
+    var date = el("input"); date.type = "date"; date.min = todayStr; date.max = lastDayStr;
+    date.onchange = function(){ if(/^\d\d\d\d-\d\d-\d\d$/.test(date.value)) toggleFormDate(f, date.value, true); };
+    other.appendChild(date);
+    box.appendChild(other);
+    var picked = pickedDates(f);
+    if(!picked.length){ box.appendChild(el("div", "sh-sub", "Aucun jour choisi.")); return; }
+    var chosen = el("div", "chips");
+    picked.forEach(function(d){ chosen.appendChild(btn(shortDay(d) + " ✕", "chip on", function(){ toggleFormDate(f, d); })); });
+    box.appendChild(chosen);
+  }
+  function check(f, text, prop, after){
+    var l = el("label", "check-line"), c = el("input"); c.type = "checkbox"; c.checked = !!f[prop];
+    c.onchange = function(){ f[prop] = c.checked; if(after) after(c.checked); };
+    l.appendChild(c); l.appendChild(document.createTextNode(text));
+    return l;
+  }
+  function taskForm(){
+    var f = ui.form, box = el("div", "inline"), editing = !!(f.line || f.one);
+    box.appendChild(el("div", "sec", f.sport ? "Le circuit de sport : pour qui" : (f.one ? "Modifier la tâche ponctuelle" : (f.line ? "Modifier la tâche" : "Nouvelle tâche"))));
+    if(!f.sport){
+      var lab = textInput(f.l, "La tâche (ex. Mettre la table)", function(v){ f.l = v; }); lab.maxLength = 80; lab.id = "tLabel";
+      box.appendChild(lab);
+      if(f.mode !== "dates"){   // une tâche ponctuelle n'a qu'un libellé
+        var note = textInput(f.n, "Précision, facultatif (ex. Avec Nina)", function(v){ f.n = v; }); note.maxLength = 120;
+        box.appendChild(note);
+        var emo = textInput(f.e, "Emoji, facultatif (ex. 🍽️)", function(v){ f.e = v; }); emo.maxLength = 8;
+        box.appendChild(emo);
+      }
+    }
+    box.appendChild(el("div", "sec", "Pour qui"));
+    var who = el("div", "chips");
+    KIDS.forEach(function(k){
+      var b = btn(kidName(k), "chip kid" + (f.kids[k] ? " on" : ""), function(){ if(f.kids[k]) delete f.kids[k]; else f.kids[k] = 1; render(); });
+      if(f.kids[k] && K[k] && K[k].color){ b.style.background = K[k].color; b.style.borderColor = K[k].color; }
+      who.appendChild(b);
+    });
+    var all = pickedKids(f).length === KIDS.length;
+    who.appendChild(btn("Les 3", "chip" + (all ? " on" : ""), function(){
+      if(all) f.kids = {}; else KIDS.forEach(function(k){ f.kids[k] = 1; });
+      render();
+    }));
+    box.appendChild(who);
+    if(f.sport){
+      box.appendChild(el("div", "sh-sub", "Les tours, les temps et les jours où il est obligatoire se règlent dans 🏋️ Le sport, plus bas."));
+    } else {
+      box.appendChild(el("div", "sec", "Quand"));
+      var q = el("div", "chips");
+      q.appendChild(btn("Tous les jours", "chip" + (f.mode === "every" ? " on" : ""), function(){ f.mode = "every"; f.d = []; render(); }));
+      WEEK.forEach(function(d){
+        var on = f.mode === "days" && f.d.indexOf(d[0]) !== -1;
+        q.appendChild(btn(d[1], "chip day" + (on ? " on" : ""), function(){
+          if(f.mode !== "days"){ f.mode = "days"; f.d = []; }
+          var i = f.d.indexOf(d[0]);
+          if(i === -1) f.d.push(d[0]); else f.d.splice(i, 1);
+          if(!f.d.length || f.d.length === 7){ f.mode = "every"; f.d = []; }
+          render();
+        }));
+      });
+      q.appendChild(btn("1 fois le week-end", "chip" + (f.mode === "we" ? " on" : ""), function(){ f.mode = "we"; f.d = []; render(); }));
+      if(editing) q.appendChild(btn("📅 Certains jours précis", "chip" + (f.mode === "dates" ? " on" : ""), function(){ f.mode = "dates"; render(); }));
+      box.appendChild(q);
+      if(f.mode === "dates"){
+        datePicker(box, f);
+        if(f.line) box.appendChild(el("div", "sh-sub", "Elle devient une tâche ponctuelle : elle quitte sa journée habituelle et n'apparaît que ces jours-là, dans « ⭐ En plus aujourd'hui »."));
+      } else {
+        box.appendChild(check(f, "Seulement les jours d'école", "s", function(){ render(); }));
+        box.appendChild(check(f, "Seulement la veille d'un jour d'école", "v", function(){ render(); }));
+        var wl = el("div", "fl");
+        wl.appendChild(el("span", null, "Moment :"));
+        var sel = el("select");
+        var o0 = el("option", null, "— Choisis le moment —"); o0.value = ""; sel.appendChild(o0);
+        C.OWN_BLOCKS.forEach(function(b){ var o = el("option", null, BLOCK_NAMES[b]); o.value = b; if(f.b === b) o.selected = true; sel.appendChild(o); });
+        sel.onchange = function(){ f.b = sel.value; render(); };
+        wl.appendChild(sel);
+        box.appendChild(wl);
+        if(f.b === "soir") box.appendChild(el("div", "sh-sub", "Le soir : sur la tablette, elle s'affiche à 19 h et ne bloque pas l'écran."));
+        if(f.b === "rentrant") box.appendChild(el("div", "sh-sub", "En rentrant de l'école : seulement les jours d'école."));
+        if(f.one) box.appendChild(el("div", "sh-sub", "Elle devient récurrente : ses dates à venir sont retirées (celle d'aujourd'hui reste) et la tâche récurrente prend la suite."));
+      }
+      box.appendChild(check(f, f.mode === "dates" ? "Facultative (ne bloque pas l'écran)" : "Facultative (ne bloque pas l'écran, ne compte pas dans le bilan)", "o"));
+    }
+    box.appendChild(btn("Enregistrer", "ok", saveForm));
+    box.appendChild(btn("Annuler", "ghost", function(){ closeForm(); render(); }));
+    if(editing && !f.sport){
+      var key = "rmline:" + ui.edit, armed = ui.confirm === key;
+      box.appendChild(btn(armed ? "Appuie encore : la retirer à tous" : "Retirer cette tâche", "bad", function(){
+        if(!needFresh("config") || (f.one && !needFresh("extra"))) return;
+        twoTap(key, function(){ if(f.one ? removeOne(f.one) : removeLine(f.line)){ closeForm(); } });
+      }));
+    }
+    return box;
+  }
+
+  // ---- Enregistrer : on calcule d'abord la nouvelle liste de chaque enfant, puis on écrit ce qui a changé ----
+  // L'écriture ne part que si la base a encore la liste lue (sinon elle est abandonnée et signalée, voir sync.js).
+  function states(){
+    var out = {};
+    KIDS.forEach(function(kid){
+      var g = S.getGroup("config", kid), list = ownList(kid), hid = hiddenOf(kid);
+      out[kid] = {list: list, hid: hid, raw: g.taches || null, rawH: g.cachees || null,
+                  start: JSON.stringify(list.map(pack)), startH: JSON.stringify(hid)};
+    });
+    return out;
+  }
+  // Tâches à lui retirées depuis plus de 60 jours : effacées (les communes retirées restent : sinon celle de départ reviendrait)
+  function tidy(list){
+    var limit = C.ymd(addDaysTo(today, -60));
+    return list.filter(function(x){ return x.r || !x.f || x.f >= limit; });
+  }
+  function commit(sts){
+    var plans = [], big = null;
+    KIDS.forEach(function(kid){
+      var s = sts[kid], json = JSON.stringify(tidy(s.list).map(pack));
+      if(json.length > 7500) big = kid;
+      plans.push({kid: kid, s: s, json: json, hj: JSON.stringify(s.hid)});
+    });
+    if(big){ flash("Trop de tâches pour " + kidName(big) + " : retire-en d'abord une. Rien n'a été enregistré."); return false; }
+    plans.forEach(function(p){
+      if(p.json !== p.s.start) S.setConfig(p.kid, "taches", p.json, p.s.raw);
+      if(p.hj !== p.s.startH) S.setConfig(p.kid, "cachees", p.s.hid.length ? p.hj : null, p.s.rawH);
+    });
+    savedAt = Date.now();
+    return true;
+  }
+  // Clé de coche libre pour une tâche à lui (ni une autre de ses tâches de ce moment, ni une tâche commune de ce moment)
+  function newKey(kid, block, label, list, skip){
+    var base = (C.taskKey(label) || "tache").slice(0, 37), k = base, n = 2, used = {};
+    list.forEach(function(x, i){ if(i !== skip && x.b === block) used[x.k] = 1; });
+    C.allTasks(K[kid]).forEach(function(r){ if(r.i < 0 && r.x.b === block) used[r.x.k] = 1; });
+    if(block === "avant19") used.Viderlelavevaisselle = 1;   // réservée à la tâche du lave-vaisselle (pages sans la tuile)
+    while(used[k]){ k = base + n; n++; }
+    return k;
+  }
+  // Même nom au même moment de la journée, les mêmes jours, pour cet enfant : c'est un doublon
+  function duplicate(kid, x, line){
+    var norm = H.norm(x.l), rows = C.allTasks(K[kid]), m = memberOf(line, kid), i, r;
+    for(i = 0; i < rows.length; i++){
+      r = rows[i];
+      if(r.hidden || r.x.f || r.x.b !== x.b || H.norm(r.x.l) !== norm) continue;
+      if(line && line.item && r.item && r.item.r === line.item.r) continue;   // la même tâche commune (une seule par enfant)
+      if(m && m.ref && r.i >= 0 && !r.x.r && r.x.k === m.ref.k && r.x.b === m.ref.b) continue;   // la sienne, celle qu'on modifie
+      if(overlap(r.x, x)) return true;
+    }
+    return false;
+  }
+  function fields(f){
+    return {e: clean(f.e, 8), l: H.cap(clean(f.l, 80)), n: clean(f.n, 120), b: f.b,
+            d: f.mode === "days" && f.d.length && f.d.length < 7 ? f.d.slice().sort(weekOrder) : null,
+            s: !!f.s, v: !!f.v, we: f.mode === "we", o: !!f.o};
+  }
+  function sameAs(a, b){
+    return a.b === b.b && (a.e || "") === (b.e || "") && a.l === b.l && (a.n || "") === (b.n || "") && daysSig(a) === daysSig(b) &&
+           !!a.s === !!b.s && !!a.v === !!b.v && !!a.o === !!b.o;
+  }
+  // La tâche finit pour cet enfant le jour fDate (hier : elle n'apparaît plus dès aujourd'hui) ; elle compte encore dans le bilan avant
+  function endFor(s, kid, line, m, fDate){
+    if(line.item){
+      var oi = indexR(s.list, line.item.r), rx = copyTask(m.row.x);
+      rx.r = line.item.r; rx.f = fDate;
+      if(oi >= 0) s.list[oi] = rx; else s.list.push(rx);
+      return true;
+    }
+    var idx = findTask(s.list, m.ref);
+    if(idx === -1) return false;
+    if(s.list[idx].c && s.list[idx].c > fDate) s.list.splice(idx, 1);   // ajoutée après : rien à garder
+    else s.list[idx].f = fDate;
+    return true;
+  }
+  var MOVED = "Cette tâche vient d'être modifiée ou retirée sur un autre appareil : rien n'a été changé. Vérifie et refais si besoin.";
+
+  // Tâche récurrente modifiée, ou nouvelle (line null)
+  function saveLine(f, line){
+    var x0 = fields(f), kids = pickedKids(f), sts = states(), names = [], lost = false, dup = null;
+    KIDS.forEach(function(kid){
+      if(lost || dup) return;
+      var s = sts[kid], want = kids.indexOf(kid) !== -1, m = memberOf(line, kid);
+      if(want && duplicate(kid, x0, line)){ dup = kid; return; }
+      if(line && line.item){   // tâche commune
+        var item = line.item, cfg = C.kidCfg(K[kid]), def = C.catDefault(item, cfg), oi = indexR(s.list, item.r), cur = oi >= 0 ? s.list[oi] : null;
+        if(m && (m.row.i >= 0) !== !!cur){ lost = true; return; }
+        var hidId = def ? def.b + "_" + def.k : null, hi = hidId ? s.hid.indexOf(hidId) : -1;
+        if(want){
+          var nx = {r: item.r, b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: "", f: ""};
+          if(x0.b === item.b) nx.k = def ? def.k : (cur ? cur.k : C.taskKey(x0.l));
+          else nx.k = (cur && cur.b === x0.b) ? cur.k : newKey(kid, x0.b, x0.l, s.list, oi);
+          // il l'avait déjà au même moment : il garde son début ; enfant ajouté, ou autre moment (nouvelle coche) : à partir d'aujourd'hui
+          nx.c = (m && m.row.x.b === x0.b) ? (cur ? cur.c || "" : "") : todayStr;
+          if(def && !nx.c && nx.k === def.k && sameAs(nx, def)){ if(oi >= 0) s.list.splice(oi, 1); }   // revenue à celle de départ
+          else if(oi >= 0) s.list[oi] = nx;
+          else s.list.push(nx);
+          if(hi >= 0) s.hid.splice(hi, 1);
+          names.push(kidName(kid));
+        } else if(m) endFor(s, kid, line, m, yesterdayStr);
+        return;
+      }
+      // tâche à lui (ou nouvelle tâche)
+      var idx = m ? findTask(s.list, m.ref) : -1;
+      if(m && idx === -1){ lost = true; return; }
+      if(want){
+        if(idx >= 0){
+          var cx = s.list[idx], same = cx.b === x0.b;
+          s.list[idx] = {k: same ? cx.k : newKey(kid, x0.b, x0.l, s.list, idx), b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o,
+                         c: same ? cx.c || "" : todayStr, f: ""};
+        } else {
+          var base = line ? line.x.k : C.taskKey(x0.l), k2 = newKey(kid, x0.b, x0.l, s.list, -1);
+          if(line && base && newKey(kid, x0.b, base, s.list, -1) === base) k2 = base;   // même clé que chez les autres enfants, si elle est libre chez lui
+          s.list.push({k: k2, b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: todayStr, f: ""});
+        }
+        names.push(kidName(kid));
+      } else if(m) endFor(s, kid, line, m, yesterdayStr);
+    });
+    if(lost){ flash(MOVED); closeForm(); render(); return false; }
+    if(dup){ flash(kidName(dup) + " a déjà « " + x0.l + " » à ce moment de la journée, ces jours-là."); return false; }
+    if(!commit(sts)) return false;
+    flash("✓ « " + x0.l + " » enregistrée" + (names.length ? " pour " + names.join(", ") : "") + ".");
+    return true;
+  }
+  // Le circuit de sport : seulement pour qui (le reste dans 🏋️ Le sport)
+  function saveSportKids(f, line){
+    var kids = pickedKids(f), sts = states(), item = line.item;
+    KIDS.forEach(function(kid){
+      var s = sts[kid], m = memberOf(line, kid), want = kids.indexOf(kid) !== -1, oi = indexR(s.list, item.r);
+      var def = C.catDefault(item, C.kidCfg(K[kid])), hi = s.hid.indexOf(def.b + "_" + def.k), nx;
+      if(want && !m){   // remis : compte à partir d'aujourd'hui
+        nx = copyTask(def); nx.c = todayStr;
+        if(oi >= 0) s.list[oi] = nx; else s.list.push(nx);
+        if(hi >= 0) s.hid.splice(hi, 1);
+      } else if(!want && m) endFor(s, kid, line, m, yesterdayStr);
+    });
+    if(!commit(sts)) return false;
+    flash("✓ Circuit de sport : " + (kids.length ? kids.map(kidName).join(", ") : "plus personne") + ".");
+    return true;
+  }
+  // Retirer une tâche récurrente à tous ses enfants (elle compte encore dans le bilan des jours d'avant)
+  function removeLine(line){
+    var sts = states(), lost = false;
+    line.members.forEach(function(m){ if(!endFor(sts[m.kid], m.kid, line, m, yesterdayStr)) lost = true; });
+    if(lost){ flash(MOVED); return false; }
+    if(!commit(sts)) return false;
+    flash("« " + line.x.l + " » retirée pour " + line.members.map(function(m){ return kidName(m.kid); }).join(", ") + ".");
+    return true;
+  }
+
+  // ---- Les tâches ponctuelles (comme ponctuel.js) ----
+  var MARK_ID = "repris";   // marque de la reprise des tâches gardées (ponctuel.js), pas une tâche
+  function newId(){ return Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+  // Une tâche donnée passe (ou repasse) en tête des tâches gardées, avec son « avant l'écran » de cette fois-ci
+  function remember(label, must){
+    var g = S.getGroup("config", "ponctuel"), n = H.norm(label), k, v;
+    for(k in g){
+      if(!has(g, k) || k === MARK_ID) continue;
+      v = String(g[k]);
+      if(v.indexOf("|") === 1 && H.norm(v.slice(2)) === n) S.setConfig("ponctuel", k, null);
+    }
+    S.setConfig("ponctuel", newId(), (must ? "1" : "0") + "|" + label);
+  }
+  // Tâches ponctuelles d'aujourd'hui et à venir, une par identifiant : {id, label, must, days:{jour:[enfants]}, kids:{enfant:1}}
+  function oneOffs(){
+    var out = [], byId = {};
+    S.groups("extra").forEach(function(day){
+      if(!/^\d\d\d\d-\d\d-\d\d$/.test(day) || day < todayStr) return;
+      var g = S.getGroup("extra", day), k, m, v, p, e;
+      for(k in g){
+        if(!has(g, k)) continue;
+        m = /^(jeremy|liam|nina)_([a-z0-9]+)$/.exec(k);
+        if(!m) continue;
+        v = String(g[k]); p = v.indexOf("|");
+        e = byId[m[2]];
+        if(!e){ e = byId[m[2]] = {id: m[2], label: p === 1 ? v.slice(2) : v, must: !(p === 1 && v.charAt(0) === "0"), days: {}, kids: {}}; out.push(e); }
+        (e.days[day] = e.days[day] || []).push(m[1]);
+        e.kids[m[1]] = 1;
+      }
+    });
+    out.sort(function(a, b){
+      var da = keys(a.days).sort()[0], db = keys(b.days).sort()[0];
+      return da < db ? -1 : (da > db ? 1 : (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
+    });
+    return out;
+  }
+  function renderOneOffs(){
+    var box = $("oneoffs");
+    box.innerHTML = "";
+    box.appendChild(el("h2", null, "⭐ Tâches ponctuelles à venir"));
+    if(!S.known("extra")){ loading(box, "les tâches ponctuelles", "extra"); return; }
+    var all = oneOffs();
+    if(ui.edit && ui.edit.indexOf("one:") === 0 && !all.filter(function(e){ return "one:" + e.id === ui.edit; }).length) closeForm();
+    var list = all.filter(function(e){ return !ui.filter || e.kids[ui.filter] || "one:" + e.id === ui.edit; });
+    if(!list.length) box.appendChild(el("div", "empty", "Aucune tâche ponctuelle à venir" + (ui.filter ? " pour " + kidName(ui.filter) : "") + "."));
+    else box.appendChild(el("div", "sh-sub", "✎ pour en changer les jours ou les enfants, ou la rendre récurrente (tous les jours, certains jours de la semaine…)."));
+    list.forEach(function(e){
+      var row = el("div", "row" + (e.must ? "" : " opt")), nm = el("div", "nm", "⭐ " + e.label);
+      nm.appendChild(el("small", null, keys(e.days).sort().map(shortDay).join(", ") + (e.must ? " · avant l'écran" : " · facultative")));
+      row.appendChild(nm);
+      row.appendChild(kidChips(keys(e.kids)));
+      row.appendChild(btn("✎", "sm ghost", function(){ if(ui.edit === "one:" + e.id){ closeForm(); render(); } else openOne(e); }));
+      var key = "one:" + e.id + ":rm", armed = ui.confirm === key;
+      var x = el("button", "x" + (armed ? " armed" : ""), armed ? "Retirer ?" : "✕"); x.type = "button";
+      x.onclick = function(){ if(!needFresh("extra")) return; twoTap(key, function(){ removeOne(e); if(ui.edit === "one:" + e.id) closeForm(); }); };
+      row.appendChild(x);
+      box.appendChild(row);
+      if(ui.edit === "one:" + e.id && ui.form) box.appendChild(taskForm());
+    });
+    var pl = el("div", "sh-sub");
+    pl.appendChild(document.createTextNode("Donner une tâche pour un jour : "));
+    pl.appendChild(link("⭐ Tâche ponctuelle", "ponctuel.html?back=reglages.html"));
+    box.appendChild(pl);
+  }
+  // Retirer une tâche ponctuelle d'aujourd'hui et des jours à venir, pour tous ses enfants
+  function removeOne(e){
+    keys(e.days).forEach(function(d){ if(d >= todayStr) e.days[d].forEach(function(k){ S.setExtra(d, k + "_" + e.id, null); }); });
+    flash("« " + e.label + " » retirée (aujourd'hui et à venir).");
+    return true;
+  }
+  // Tâche ponctuelle modifiée (jours, enfants, libellé, avant l'écran) : même identifiant, donc les coches d'aujourd'hui restent
+  function saveOne(f){
+    var e = f.one, label = H.cap(clean(f.l, 80)), kids = pickedKids(f), days = pickedDates(f), must = !f.o, value = (must ? "1" : "0") + "|" + label, keep = {};
+    days.forEach(function(d){ kids.forEach(function(k){ keep[d + "/" + k] = 1; }); });
+    keys(e.days).forEach(function(d){
+      if(d < todayStr) return;
+      e.days[d].forEach(function(k){ if(!keep[d + "/" + k]) S.setExtra(d, k + "_" + e.id, null); });
+    });
+    days.forEach(function(d){ kids.forEach(function(k){ S.setExtra(d, k + "_" + e.id, value); }); });
+    remember(label, must);
+    flash("✓ « " + label + " » : " + kids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + ".");
+    return true;
+  }
+  // Tâche ponctuelle → récurrente : ses dates après aujourd'hui sont retirées ; celle d'aujourd'hui reste, et la récurrente
+  // part de demain pour un enfant qui l'a aujourd'hui (si elle tombait aujourd'hui)
+  function oneToRecurring(f){
+    var e = f.one, x0 = fields(f), kids = pickedKids(f), sts = states(), dup = null, todayKids = e.days[todayStr] || [];
+    kids.forEach(function(kid){
+      if(dup) return;
+      if(duplicate(kid, x0, null)){ dup = kid; return; }
+      var s = sts[kid], x = {k: newKey(kid, x0.b, x0.l, s.list, -1), b: x0.b, e: x0.e, l: x0.l, n: x0.n, d: x0.d, s: x0.s, v: x0.v, we: x0.we, o: x0.o, c: todayStr, f: ""};
+      if(todayKids.indexOf(kid) !== -1 && C.entryOnDay(K[kid], x, today)) x.c = tomorrowStr;
+      s.list.push(x);
+    });
+    if(dup){ flash(kidName(dup) + " a déjà « " + x0.l + " » à ce moment de la journée, ces jours-là."); return false; }
+    if(!commit(sts)) return false;
+    keys(e.days).forEach(function(d){ if(d > todayStr) e.days[d].forEach(function(k){ S.setExtra(d, k + "_" + e.id, null); }); });
+    flash("✓ « " + x0.l + " » est maintenant récurrente pour " + kids.map(kidName).join(", ") + " (" + when(x0).toLowerCase() + ").");
+    return true;
+  }
+  // Tâche récurrente → ponctuelle : elle quitte sa journée habituelle (hier), sauf aujourd'hui si aujourd'hui est choisi
+  // et qu'elle y était déjà (pas de ponctuelle en double ce jour-là) ; elle rejoint les tâches gardées
+  function lineToDates(f, line){
+    var label = H.cap(clean(f.l, 80)), kids = pickedKids(f), days = pickedDates(f), must = !f.o, value = (must ? "1" : "0") + "|" + label;
+    var sts = states(), id = newId(), stay = {}, lost = false;
+    line.members.forEach(function(m){
+      var keepToday = days.indexOf(todayStr) !== -1 && kids.indexOf(m.kid) !== -1 && C.entryOnDay(K[m.kid], m.row.x, today);
+      if(!endFor(sts[m.kid], m.kid, line, m, keepToday ? todayStr : yesterdayStr)) lost = true;
+      if(keepToday) stay[m.kid] = 1;
+    });
+    if(lost){ flash(MOVED); closeForm(); render(); return false; }
+    if(!commit(sts)) return false;
+    days.forEach(function(d){ kids.forEach(function(k){ if(!(d === todayStr && stay[k])) S.setExtra(d, k + "_" + id, value); }); });
+    remember(label, must);
+    flash("✓ « " + label + " » : tâche ponctuelle pour " + kids.map(kidName).join(", ") + " · " + days.map(shortDay).join(", ") + ".");
+    return true;
+  }
+  function saveForm(){
+    var f = ui.form, ok = false;
+    if(!f || Date.now() - savedAt < 1500) return;   // double appui
+    if(!needFresh("config")) return;
+    if((f.one || f.mode === "dates") && !needFresh("extra")) return;
+    if(f.sport) ok = saveSportKids(f, f.line);
+    else {
+      var label = H.cap(clean(f.l, 80));
+      if(!label){ flash("Écris la tâche."); return; }
+      if(!pickedKids(f).length){ flash(f.line || f.one ? "Choisis au moins un enfant (ou « Retirer cette tâche »)." : "Choisis au moins un enfant."); return; }
+      if(f.mode === "dates"){
+        if(!pickedDates(f).length){ flash("Choisis au moins un jour."); return; }
+        ok = f.one ? saveOne(f) : lineToDates(f, f.line);
+      } else {
+        if(!f.b){ flash("Choisis le moment de la journée."); return; }
+        ok = f.one ? oneToRecurring(f) : saveLine(f, f.line);
+      }
+    }
+    if(ok){ savedAt = Date.now(); closeForm(); render(); }
+  }
+
 
   // =============== 📵 Journée sans écran ===============
   function bans(){   // jour -> [{kid, motif, key}]
@@ -198,7 +781,7 @@
     box.appendChild(el("h2", null, "📵 Journée sans écran"));
     box.appendChild(el("div", "sh-sub", "Pas d'écran de toute la journée, même si toutes les tâches sont faites : le feu de l'enfant reste rouge, avec le motif."));
     var quick = el("div", "chips"), seenQ = {};
-    [["Aujourd'hui", todayStr], ["Demain", C.ymd(addDaysTo(today, 1))], ["Samedi", nextDow(6)], ["Dimanche", nextDow(0)]].forEach(function(q){
+    [["Aujourd'hui", todayStr], ["Demain", tomorrowStr], ["Samedi", nextDow(6)], ["Dimanche", nextDow(0)]].forEach(function(q){
       if(seenQ[q[1]]) return;
       seenQ[q[1]] = 1;
       quick.appendChild(btn(q[0], "chip" + (ui.banDays[q[1]] ? " on" : ""), function(){ toggleBanDay(q[1]); }));
@@ -346,42 +929,44 @@
   }
 
 
-  // =============== Choix de l'enfant ===============
-  function renderKidbar(){
-    var box = $("kidbar");
-    box.innerHTML = "";
-    box.appendChild(el("span", "lbl", "Réglages de :"));
-    KIDS.forEach(function(k){
-      var b = btn(kidName(k), "chip kid" + (ui.kid === k ? " on" : ""), function(){ setKid(k); });
-      if(ui.kid === k && K[k] && K[k].color){ b.style.background = K[k].color; b.style.borderColor = K[k].color; }
-      box.appendChild(b);
-    });
-  }
+  // =============== 🏋️ Le sport ===============
   function setKid(k){
     if(ui.kid === k) return;
-    ui.kid = k; ui.sport = null; ui.edit = null; ui.form = null; ui.confirm = null;
+    ui.kid = k; ui.sport = null; ui.confirm = null;
     try{ localStorage.setItem(KID_K, k); }catch(e){}
     render();
   }
-
-  // =============== 🏋️ Sport ===============
   function sportValues(kid){
-    var c = C.kidCfg(K[kid]), s = c.sport || {}, out = {w: {}, n: {}}, k;
+    var c = C.kidCfg(K[kid]), s = c.sport || {}, out = {w: {}, n: {}, t: {}, tm: {}}, k;
     for(k in C.SPORT_NUM){ if(has(C.SPORT_NUM, k)) out[k] = s[k] != null ? String(s[k]) : ""; }
-    C.EXOS.forEach(function(x){ out.w[x] = (c.sportWeights || {})[x] || ""; out.n[x] = (c.sportNotes || {})[x] || ""; });
+    C.EXOS.forEach(function(x){
+      var sec = (s.t || {})[x] || 0;
+      out.w[x] = (c.sportWeights || {})[x] || ""; out.n[x] = (c.sportNotes || {})[x] || "";
+      out.t[x] = sec ? String(sec) : ""; out.tm[x] = sec ? "time" : "rep";
+    });
     out.days = (c.sportDays || [3, 0]).slice();
     return out;
   }
+  // L'aperçu du circuit, d'après le formulaire (même texte que la tâche du jour de l'enfant)
   function preview(f){
-    return f.rounds + " tours × " + f.reps + " de chaque exercice · planche " + f.plankSets + " × " + f.plankSec + " s · " +
-           f.jjSets + " × " + f.jjReps + " jumping jacks";
+    var sp = {t: {}}, k;
+    for(k in C.SPORT_NUM){ if(has(C.SPORT_NUM, k)) sp[k] = parseInt(f[k], 10) || 0; }
+    C.EXOS.forEach(function(x){ sp.t[x] = f.tm[x] === "time" ? (parseInt(f.t[x], 10) || 0) : 0; });
+    return C.sportText(sp);
   }
   function sportRaw(kid){ return S.getGroup("config", kid).sport || ""; }
   function sameSport(a, b){ return JSON.stringify(a) === JSON.stringify(b); }
   function renderSport(){
     var box = $("sport"), kid = ui.kid;
     box.innerHTML = "";
-    box.appendChild(el("h2", null, "🏋️ Sport de " + kidName(kid)));
+    box.appendChild(el("h2", null, "🏋️ Le sport"));
+    var bar = el("div", "chips");
+    KIDS.forEach(function(k){
+      var b = btn(kidName(k), "chip kid" + (ui.kid === k ? " on" : ""), function(){ setKid(k); });
+      if(ui.kid === k && K[k] && K[k].color){ b.style.background = K[k].color; b.style.borderColor = K[k].color; }
+      bar.appendChild(b);
+    });
+    box.appendChild(bar);
     if(!S.fresh("config")){ loading(box, "les réglages"); return; }
     // le formulaire suit la base tant qu'il n'a pas été touché ; touché, on prévient si l'autre parent a changé le sport
     if(!ui.sport || ui.sportKid !== kid || (ui.sportSrc !== sportRaw(kid) && sameSport(ui.sport, ui.sportStart))){
@@ -390,31 +975,49 @@
     var f = ui.sport, pv = el("div", "preview", preview(f));
     if(ui.sportSrc !== sportRaw(kid)) box.appendChild(el("div", "msg", "Le sport de " + kidName(kid) + " vient d'être changé sur un autre appareil : seuls les champs que tu as modifiés ici seront enregistrés."));
     box.appendChild(pv);
-    var nums = el("div", "nums");
-    [["rounds", "Tours du circuit", ""], ["reps", "Répétitions de chaque exercice", ""],
-     ["plankSets", "Planches", ""], ["plankSec", "Durée d'une planche", "s"], ["plankPause", "Pause entre les planches", "s"],
-     ["jjSets", "Séries de jumping jacks", ""], ["jjReps", "Jumping jacks par série", ""], ["jjPause", "Pause entre les séries", "s"]].forEach(function(p){
-      var key = p[0], r = C.SPORT_NUM[key], cell = el("label", "num"), row = el("span", "v");
-      cell.appendChild(el("span", "l", p[1]));
-      var i = el("input"); i.type = "number"; i.min = String(r[0]); i.max = String(r[1]); i.step = "1";
-      i.setAttribute("inputmode", "numeric");
-      i.value = f[key];
-      i.oninput = function(){ f[key] = i.value; pv.textContent = preview(f); };
-      row.appendChild(i);
-      if(p[2]) row.appendChild(el("span", "u", p[2]));
-      cell.appendChild(row);
-      nums.appendChild(cell);
-    });
-    box.appendChild(nums);
-    box.appendChild(el("div", "sec", "Matériel et remarques"));
+    function nums(list){
+      var w = el("div", "nums");
+      list.forEach(function(p){
+        var key = p[0], r = C.SPORT_NUM[key], cell = el("label", "num"), row = el("span", "v");
+        cell.appendChild(el("span", "l", p[1]));
+        var i = el("input"); i.type = "number"; i.min = String(r[0]); i.max = String(r[1]); i.step = "1";
+        i.setAttribute("inputmode", "numeric");
+        i.value = f[key];
+        i.oninput = function(){ f[key] = i.value; pv.textContent = preview(f); };
+        row.appendChild(i);
+        if(p[2]) row.appendChild(el("span", "u", p[2]));
+        cell.appendChild(row);
+        w.appendChild(cell);
+      });
+      box.appendChild(w);
+    }
+    box.appendChild(el("div", "sec", "Le circuit"));
+    nums([["rounds", "Tours du circuit", ""], ["reps", "Répétitions (exercices en répétitions)", ""]]);
+    box.appendChild(el("div", "sh-sub", "Chaque exercice se fait en répétitions, ou au temps : le chrono de l'enfant enchaîne alors les exercices, les pauses et les tours."));
     C.EXOS.forEach(function(x){
       var l = el("div", "exo-line");
       l.appendChild(el("b", null, EXO_NAMES[x]));
+      var sel = el("select");
+      [["rep", "En répétitions"], ["time", "Au temps"]].forEach(function(p){ var o = el("option", null, p[1]); o.value = p[0]; if(f.tm[x] === p[0]) o.selected = true; sel.appendChild(o); });
+      sel.onchange = function(){ f.tm[x] = sel.value; if(sel.value === "time" && !f.t[x]) f.t[x] = "30"; render(); };
+      l.appendChild(sel);
+      if(f.tm[x] === "time"){
+        var ti = el("input"); ti.type = "number"; ti.min = "5"; ti.max = "600"; ti.step = "5"; ti.setAttribute("inputmode", "numeric");
+        ti.value = f.t[x];
+        ti.oninput = function(){ f.t[x] = ti.value; pv.textContent = preview(f); };
+        l.appendChild(ti);
+        l.appendChild(el("span", "u", "s"));
+      }
       var w = textInput(f.w[x], "Sans poids", function(v){ f.w[x] = v; }); w.maxLength = 40;
       var n = textInput(f.n[x], "Remarque, facultatif", function(v){ f.n[x] = v; }); n.maxLength = 120;
       l.appendChild(w); l.appendChild(n);
       box.appendChild(l);
     });
+    nums([["exPause", "Pause entre deux exercices (au chrono)", "s"], ["roundPause", "Pause entre deux tours (au chrono)", "s"]]);
+    box.appendChild(el("div", "sec", "La planche"));
+    nums([["plankSets", "Planches", ""], ["plankSec", "Durée d'une planche", "s"], ["plankPause", "Pause entre les planches", "s"]]);
+    box.appendChild(el("div", "sec", "Les jumping jacks"));
+    nums([["jjSets", "Séries de jumping jacks", ""], ["jjReps", "Jumping jacks par série", ""], ["jjPause", "Pause entre les séries", "s"]]);
     box.appendChild(el("div", "sec", "Sport obligatoire le"));
     var days = el("div", "chips");
     WEEK.forEach(function(d){
@@ -437,7 +1040,7 @@
     }
   }
   function saveSport(){
-    var f = ui.sport, start = ui.sportStart, out, bad = [], k, v, r;
+    var f = ui.sport, start = ui.sportStart, out, bad = [], k, v, r, t = {};
     if(!f || !needFresh("config")) return;
     // on part du sport tel qu'il est dans la base, et on n'y reporte que ce que ce parent a changé ici
     out = sportValues(ui.kid);
@@ -448,259 +1051,29 @@
       if(isNaN(v) || v < r[0] || v > r[1]) bad.push(NUM_NAMES[k] + " (" + r[0] + " à " + r[1] + ")");
       else out[k] = v;
     }
+    C.EXOS.forEach(function(x){
+      var src = (f.tm[x] !== start.tm[x] || f.t[x] !== start.t[x]) ? f : out;
+      if(src.tm[x] !== "time"){ t[x] = 0; return; }
+      v = /^\s*\d+\s*$/.test(src.t[x]) ? parseInt(src.t[x], 10) : NaN;
+      if(isNaN(v) || v < 5 || v > C.EXO_SEC[1]) bad.push(EXO_NAMES[x].toLowerCase() + " au temps (5 à " + C.EXO_SEC[1] + " s)");
+      else t[x] = v;
+    });
     if(bad.length){ flash("À revoir : " + bad.join(", ") + "."); return; }
     C.EXOS.forEach(function(x){
       if(f.w[x] !== start.w[x]) out.w[x] = f.w[x];
       if(f.n[x] !== start.n[x]) out.n[x] = f.n[x];
       out.w[x] = clean(out.w[x], 40); out.n[x] = clean(out.n[x], 120);
     });
+    out.t = t;
+    delete out.tm;
     if(!sameSport(f.days.slice().sort(weekOrder), start.days.slice().sort(weekOrder))) out.days = f.days.slice();
     out.days = out.days.slice().sort(weekOrder);
     S.setConfig(ui.kid, "sport", JSON.stringify(out), sportRaw(ui.kid) || null);
-    flash("✓ Sport de " + kidName(ui.kid) + " enregistré : " + preview(out) + ".");
+    flash("✓ Sport de " + kidName(ui.kid) + " enregistré : " + C.sportText(out) + ".");
     ui.sport = null;
     render();
   }
 
-  // =============== 📋 Ses tâches à lui ===============
-  function copyTask(x){
-    return {k: x.k, b: x.b, e: x.e || "", l: x.l, n: x.n || "", d: x.d ? x.d.slice() : null, s: !!x.s, we: !!x.we, o: !!x.o, c: x.c || ""};
-  }
-  function ownList(kid){ return (C.kidCfg(K[kid]).own || []).map(copyTask); }
-  function pack(x){
-    var o = {k: x.k, b: x.b, l: x.l};
-    if(x.e) o.e = x.e;
-    if(x.n) o.n = x.n;
-    if(x.d) o.d = x.d;
-    if(x.s) o.s = 1;
-    if(x.we) o.we = 1;
-    if(x.o) o.o = 1;
-    if(x.c) o.c = x.c;
-    return o;
-  }
-  // Tâches communes de cet enfant (sans ses tâches à lui), sur les 14 prochains jours
-  function commonTasks(kid){
-    var seen = {}, out = [], i, d, tm;
-    for(i = 0; i < 14; i++){
-      d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i, 12, 0, 0);
-      tm = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12, 0, 0);
-      C.buildTasks(K[kid], d, tm, {noOwn: true, keepHidden: true}).forEach(function(t){
-        if(t.id === "avant19_Viderlelavevaisselle" || seen[t.id]) return;   // remplacée par la tuile du lave-vaisselle
-        seen[t.id] = 1;
-        out.push({id: t.id, block: t.block, emoji: t.emoji, label: t.label});
-      });
-    }
-    return out;
-  }
-  function newKey(kid, block, label, list, skip){
-    var base = (C.taskKey(label) || "tache").slice(0, 37), k = base, n = 2, used = {}, common = {};
-    list.forEach(function(x, i){ if(i !== skip && x.b === block) used[x.k] = 1; });
-    commonTasks(kid).forEach(function(t){ common[t.id] = 1; });
-    common.avant19_Viderlelavevaisselle = 1;   // réservée à l'ancienne tâche fixe du lave-vaisselle (pages sans la tuile)
-    while(used[k] || common[block + "_" + k]){ k = base + n; n++; }
-    return k;
-  }
-  function when(x){
-    var parts = [];
-    if(x.we) parts.push("1 fois le week-end");
-    else if(x.d && x.d.length && x.d.length < 7) parts.push(x.d.slice().sort(weekOrder).map(function(d){ return DAY_SHORT[d]; }).join(", "));
-    else if(!x.s) parts.push("tous les jours");
-    if(x.s) parts.push("jours d'école");
-    if(x.o) parts.push("facultative");
-    return cap(parts.join(" · "));
-  }
-  // Une tâche se retrouve par son moment, sa clé et son rang parmi celles qui ont la même clé, pas par sa place dans
-  // la liste (l'autre parent a pu ajouter ou retirer une tâche entre-temps). Deux tâches peuvent avoir la même clé :
-  // le Febreze de Nina, le mercredi et une fois le week-end (même coche, jamais le même jour).
-  function refOf(list, i){
-    var n = 0, j;
-    for(j = 0; j < i; j++){ if(list[j].b === list[i].b && list[j].k === list[i].k) n++; }
-    return {b: list[i].b, k: list[i].k, n: n};
-  }
-  function findTask(list, ref){
-    var n = 0, i;
-    if(!ref) return -1;
-    for(i = 0; i < list.length; i++){
-      if(list[i].b === ref.b && list[i].k === ref.k){ if(n === (ref.n || 0)) return i; n++; }
-    }
-    return -1;
-  }
-  function sameRef(a, b){ return !!(a && b && a.b === b.b && a.k === b.k && (a.n || 0) === (b.n || 0)); }
-  function editing(ref){ return !!(ui.edit && ui.edit !== "new" && sameRef(ui.edit, ref)); }
-  // Jours où la tâche peut tomber (0 = dimanche) : deux tâches du même nom au même moment ne se gênent pas si leurs jours ne se croisent pas
-  function daysOf(x){ return x.we ? [6, 0] : (x.d && x.d.length ? x.d : [0, 1, 2, 3, 4, 5, 6]); }
-  function overlap(a, b){
-    var da = daysOf(a), db = daysOf(b), i;
-    for(i = 0; i < da.length; i++){ if(db.indexOf(da[i]) !== -1) return true; }
-    return false;
-  }
-  function openForm(x, ref){
-    ui.edit = x === "new" ? "new" : ref;
-    ui.form = x === "new" ? {k: "", b: "soir", e: "", l: "", n: "", d: null, s: false, we: false, o: false, c: ""} : copyTask(x);
-    ui.confirm = null;
-    render();
-    try{ var f = $("tLabel"); if(f) f.focus(); }catch(e){}
-  }
-  function closeForm(){ ui.edit = null; ui.form = null; }
-  function taskForm(){
-    var f = ui.form, box = el("div", "inline");
-    box.appendChild(el("div", "sec", ui.edit === "new" ? "Nouvelle tâche pour " + kidName(ui.kid) : "Modifier la tâche"));
-    var lab = textInput(f.l, "La tâche (ex. Mettre la table)", function(v){ f.l = v; }); lab.maxLength = 80; lab.id = "tLabel";
-    box.appendChild(lab);
-    var note = textInput(f.n, "Précision, facultatif (ex. Avec Nina)", function(v){ f.n = v; }); note.maxLength = 120;
-    box.appendChild(note);
-    var emo = textInput(f.e, "Emoji, facultatif (ex. 🍽️)", function(v){ f.e = v; }); emo.maxLength = 8;
-    box.appendChild(emo);
-    var wl = el("div", "fl");
-    wl.appendChild(el("span", null, "Moment :"));
-    var sel = el("select");
-    C.OWN_BLOCKS.forEach(function(b){ var o = el("option", null, BLOCK_NAMES[b]); o.value = b; if(f.b === b) o.selected = true; sel.appendChild(o); });
-    sel.onchange = function(){ f.b = sel.value; };
-    wl.appendChild(sel);
-    box.appendChild(wl);
-    box.appendChild(el("div", "sec", "Jours"));
-    var days = el("div", "chips"), every = !f.d || !f.d.length || f.d.length === 7;
-    days.appendChild(btn("Tous les jours", "chip" + (every && !f.we ? " on" : ""), function(){ f.d = null; f.we = false; render(); }));
-    WEEK.forEach(function(d){
-      var on = !every && !f.we && f.d.indexOf(d[0]) !== -1;
-      days.appendChild(btn(d[1], "chip day" + (on ? " on" : ""), function(){
-        if(!f.d || f.we || f.d.length === 7) f.d = [];
-        f.we = false;
-        var i = f.d.indexOf(d[0]);
-        if(i === -1) f.d.push(d[0]); else f.d.splice(i, 1);
-        if(!f.d.length) f.d = null;
-        render();
-      }));
-    });
-    box.appendChild(days);
-    function check(text, prop, after){
-      var l = el("label", "check-line"), c = el("input"); c.type = "checkbox"; c.checked = !!f[prop];
-      c.onchange = function(){ f[prop] = c.checked; if(after) after(c.checked); };
-      l.appendChild(c); l.appendChild(document.createTextNode(text));
-      return l;
-    }
-    box.appendChild(check("Une seule fois le week-end (samedi ou dimanche)", "we", function(on){ if(on) f.d = null; render(); }));
-    box.appendChild(check("Seulement les jours d'école", "s"));
-    box.appendChild(check("Facultative (ne bloque pas l'écran, ne compte pas dans le bilan)", "o"));
-    box.appendChild(btn("Enregistrer", "ok", saveTask));
-    box.appendChild(btn("Annuler", "ghost", function(){ closeForm(); render(); }));
-    return box;
-  }
-  function saveTask(){
-    if(!needFresh("config")) return;
-    var f = ui.form, kid = ui.kid, list = ownList(kid), label = H.cap(clean(f.l, 80)), norm = H.norm(label), i;
-    var isNew = ui.edit === "new", idx = isNew ? -1 : findTask(list, ui.edit);
-    if(!f) return;
-    if(!isNew && idx === -1){ closeForm(); flash("Cette tâche vient d'être modifiée ou retirée sur un autre appareil : rien n'a été changé."); render(); return; }
-    if(!label){ flash("Écris la tâche."); return; }
-    var t = {k: f.k, b: f.b, e: clean(f.e, 8), l: label, n: clean(f.n, 120),
-             d: (f.we || !f.d || !f.d.length || f.d.length === 7) ? null : f.d.slice().sort(weekOrder),
-             s: !!f.s, we: !!f.we, o: !!f.o, c: f.c || ""};
-    // même nom au même moment de la journée, les mêmes jours : c'est un doublon (deux tâches du même nom à des jours
-    // différents restent possibles, comme le Febreze de Nina le mercredi et une fois le week-end)
-    for(i = 0; i < list.length; i++){
-      if(i !== idx && list[i].b === t.b && H.norm(list[i].l) === norm && overlap(list[i], t)){ flash(kidName(kid) + " a déjà « " + label + " » à ce moment de la journée, ces jours-là."); return; }
-    }
-    var common = commonTasks(kid);
-    for(i = 0; i < common.length; i++){
-      if(common[i].block === t.b && H.norm(common[i].label) === norm){ flash("« " + label + " » est déjà une tâche commune à ce moment de la journée."); return; }
-    }
-    if(isNew){
-      t.k = newKey(kid, t.b, label, list, -1);
-      t.c = todayStr;   // le bilan ne la compte qu'à partir d'aujourd'hui
-      list.push(t);
-    } else {
-      // même clé : les coches restent. Un autre moment de la journée, c'est une autre tâche pour la base :
-      // nouvelle clé, et le bilan ne la compte qu'à partir d'aujourd'hui (les coches d'avant sont sous l'ancienne)
-      if(list[idx].b !== t.b){ t.k = newKey(kid, t.b, label, list, idx); t.c = todayStr; }
-      list[idx] = t;
-    }
-    var json = JSON.stringify(list.map(pack));
-    if(json.length > 7500){ flash("Trop de tâches pour " + kidName(kid) + " : retire-en d'abord une."); return; }
-    S.setConfig(kid, "taches", json, S.getGroup("config", kid).taches || null);
-    flash("✓ « " + label + " » enregistrée pour " + kidName(kid) + ".");
-    closeForm();
-    render();
-  }
-  function removeTask(ref){
-    if(!needFresh("config")) return;
-    var kid = ui.kid, list = ownList(kid), i = findTask(list, ref), x = i === -1 ? null : list[i];
-    if(!x){ flash("Cette tâche vient d'être modifiée ou retirée sur un autre appareil."); return; }
-    list.splice(i, 1);
-    S.setConfig(kid, "taches", JSON.stringify(list.map(pack)), S.getGroup("config", kid).taches || null);
-    flash("« " + x.l + " » retirée des tâches de " + kidName(kid) + ".");
-    if(ui.edit && ui.edit !== "new") closeForm();   // les rangs ont pu bouger : on ne garde pas un formulaire ouvert sur une autre tâche
-  }
-  function renderTasks(){
-    var box = $("tasks"), kid = ui.kid;
-    box.innerHTML = "";
-    var h = el("h2", null, "📋 Les tâches de " + kidName(kid));
-    box.appendChild(h);
-    if(!S.known("config")){ loading(box, "les réglages"); return; }
-    var list = ownList(kid);
-    h.appendChild(el("span", "n", String(list.length)));
-    box.appendChild(el("div", "sh-sub", "Les tâches propres à " + kidName(kid) + ", en plus des tâches communes aux trois. Une tâche renommée garde ses coches du jour."));
-    C.OWN_BLOCKS.forEach(function(b){
-      var idx = [];
-      list.forEach(function(x, i){ if(x.b === b) idx.push(i); });
-      if(!idx.length) return;
-      box.appendChild(el("div", "sec", BLOCK_NAMES[b]));
-      idx.forEach(function(i){
-        var x = list[i], ref = refOf(list, i), row = el("div", "row" + (x.o ? " opt" : ""));
-        var nm = el("div", "nm", (x.e ? x.e + " " : "") + x.l);
-        nm.appendChild(el("small", null, when(x)));
-        if(x.n) nm.appendChild(el("small", null, x.n));
-        row.appendChild(nm);
-        row.appendChild(btn("✎", "sm ghost", function(){ openForm(x, ref); }));
-        var key = "rm:" + kid + ":" + x.b + ":" + x.k + ":" + ref.n, armed = ui.confirm === key;
-        var rm = el("button", "x" + (armed ? " armed" : ""), armed ? "Retirer ?" : "✕"); rm.type = "button";
-        rm.onclick = function(){ twoTap(key, function(){ removeTask(ref); }); };
-        row.appendChild(rm);
-        box.appendChild(row);
-        if(editing(ref) && ui.form) box.appendChild(taskForm());
-      });
-    });
-    if(!list.length) box.appendChild(el("div", "empty", "Aucune tâche propre à " + kidName(kid) + " pour l'instant."));
-    if(ui.edit && ui.edit !== "new" && findTask(list, ui.edit) === -1) closeForm();   // retirée sur l'autre appareil pendant qu'on la modifiait
-    if(ui.edit === "new" && ui.form) box.appendChild(taskForm());
-    else box.appendChild(btn("➕ Ajouter une tâche à " + kidName(kid), "ok wide", function(){ openForm("new"); }));
-    if(has(S.getGroup("config", kid), "taches")){
-      var key = "tasksreset:" + kid, armed = ui.confirm === key;
-      box.appendChild(btn(armed ? "Appuie encore pour revenir aux tâches de départ" : "Revenir aux tâches de départ", "ghost", function(){
-        if(!needFresh("config")) return;
-        twoTap(key, function(){ S.setConfig(kid, "taches", null, S.getGroup("config", kid).taches || null); closeForm(); flash("Tâches de " + kidName(kid) + " : celles de départ."); });
-      }));
-    }
-  }
-
-  // =============== 🙈 Tâches communes masquées ===============
-  function hiddenOf(kid){ return (C.kidCfg(K[kid]).hidden || []).slice(); }
-  function toggleHidden(kid, id, on){
-    if(!needFresh("config")) return;
-    var h = hiddenOf(kid).filter(function(x){ return x !== id; });
-    if(on) h.push(id);
-    S.setConfig(kid, "cachees", h.length ? JSON.stringify(h) : null, S.getGroup("config", kid).cachees || null);
-    render();
-  }
-  function renderCommon(){
-    var box = $("common"), kid = ui.kid, hid = hiddenOf(kid);
-    $("commonTitle").textContent = "🙈 Tâches communes masquées pour " + kidName(kid) + (hid.length ? " (" + hid.length + ")" : "");
-    box.innerHTML = "";
-    if(!S.known("config")){ loading(box, "les réglages"); return; }
-    box.appendChild(el("div", "sh-sub", "Les tâches communes aux trois ne se modifient pas ici : on peut seulement les masquer pour " + kidName(kid) + ". Masquée, une tâche ne s'affiche plus et ne compte plus dans le bilan."));
-    var all = commonTasks(kid);
-    C.BLOCKS.forEach(function(b){
-      var rows = all.filter(function(t){ return t.block === b.key; });
-      if(!rows.length) return;
-      box.appendChild(el("div", "sec", b.emoji + " " + b.title));
-      rows.forEach(function(t){
-        var off = hid.indexOf(t.id) !== -1, row = el("div", "row" + (off ? " off" : ""));
-        row.appendChild(el("div", "nm", t.emoji + " " + t.label));
-        row.appendChild(btn(off ? "Remettre" : "Masquer", "sm " + (off ? "ok" : "ghost"), function(){ toggleHidden(kid, t.id, !off); }));
-        box.appendChild(row);
-      });
-    });
-  }
 
   // =============== 📱 Cet appareil : code parent (tablette partagée avec les enfants, voir parent.js) ===============
   function renderDevice(){
@@ -761,7 +1134,7 @@
     pendingRender = false;
     ui.waitShown = false;
     renderStatus();
-    renderBan(); renderMoney(); renderKidbar(); renderSport(); renderTasks(); renderCommon(); renderDevice();
+    renderTasks(); renderOneOffs(); renderSport(); renderBan(); renderMoney(); renderDevice();
   }
 
   function onChange(){
@@ -774,7 +1147,8 @@
   }
   app.addEventListener("focusout", function(){ if(pendingRender) setTimeout(function(){ if(!typing()) render(); }, 150); });
 
-  S.watch([], [], onChange, ["config", "bilan"]);
+  S.watch([], [], onChange, ["config", "bilan", "extra"]);
+  renderMenu();
   render();
   showLost();
   // page restée ouverte la nuit : « aujourd'hui » doit changer (pas sous les doigts de quelqu'un qui écrit)

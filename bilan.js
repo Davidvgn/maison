@@ -11,7 +11,8 @@
    Ne comptent pas : les tâches de la maison (lave-vaisselle, sèche-linge, étendage :
    elles vont au premier qui les fait), les jours pas finis (aujourd'hui, à venir).
    Le calcul se fait avec les réglages actuels ; une tâche ajoutée dans les réglages ne
-   compte qu'à partir du jour de son ajout.
+   compte qu'à partir du jour de son ajout, une tâche retirée compte encore pour les jours
+   d'avant son retrait (date de fin, voir chores-core.js).
    Données : coches lues dans /done/<jour> et /done/WE-<semaine> (lecture seule) ;
              argent de poche : /bilan/argent/<enfant> = "10|semaine" ou "40|mois" ;
              décisions : /bilan/<AAAA-Wnn>/<enfant> = JSON {p:[pardons], j:[jours non comptés],
@@ -422,7 +423,7 @@
     KIDS.forEach(function(k){ if(K[k]) renderKid(k, box); });
     $("foot").textContent = "Comptent les tâches obligatoires des jours finis, et une seule fois les tâches « 1 fois ce week-end » quand le dimanche est fini. " +
       "Ne comptent pas : les facultatives, les tâches de la maison (lave-vaisselle, sèche-linge, étendage), aujourd'hui. " +
-      "Le calcul se fait avec les réglages actuels ; une tâche ajoutée dans les réglages ne compte qu'à partir de son ajout. " +
+      "Le calcul se fait avec les réglages actuels ; une tâche ajoutée dans les réglages ne compte qu'à partir de son ajout, une tâche retirée compte encore pour les jours d'avant. " +
       "Les tâches ponctuelles ne sont gardées que 15 jours : au-delà, elles ne comptent plus.";
   }
 

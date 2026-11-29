@@ -132,17 +132,25 @@
   function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
   // ---- Réglages des parents (page reglages.html, rangés dans la base sous /config) ----
-  // /config/<enfant>/sport   = JSON {rounds, reps, plankSets, plankSec, plankPause, jjSets, jjReps, jjPause,
-  //                            w:{abdos, biceps, squats, epaules} (matériel), n:{…} (remarques), days:[3,0] (jours où le sport est obligatoire)}
-  // /config/<enfant>/taches  = JSON [{k, b, e, l, n, d, s, we, o, c}] : SES tâches à lui. Remplacent morningExtra, afterSchoolExtra,
-  //                            sportExtra et eveningExtra de children.js. k = clé de la coche (ne change pas si le libellé change),
-  //                            b = bloc, e = emoji, l = libellé, n = précision, d = jours (0 = dimanche ; absent = tous les jours),
-  //                            s = jours d'école seulement, we = 1 fois le week-end, o = facultative, c = jour d'ajout (AAAA-MM-JJ)
-  // /config/<enfant>/cachees = JSON ["matin_Eteindremaveilleuse", …] : tâches communes masquées pour cet enfant
+  // /config/<enfant>/sport   = JSON {rounds, reps, plankSets, plankSec, plankPause, jjSets, jjReps, jjPause, exPause, roundPause,
+  //                            t:{abdos, biceps, squats, epaules} (temps de chaque exercice du circuit, en secondes ; 0 = en répétitions),
+  //                            w:{…} (matériel), n:{…} (remarques), days:[3,0] (jours où le sport est obligatoire)}
+  // /config/<enfant>/taches  = JSON [{k, b, e, l, n, d, s, v, we, o, c, f, r}] : SES tâches à lui, et les tâches communes modifiées
+  //                            pour lui. Remplacent morningExtra, afterSchoolExtra, sportExtra et eveningExtra de children.js.
+  //                            k = clé de la coche (ne change pas si le libellé change), b = bloc, e = emoji, l = libellé, n = précision,
+  //                            d = jours (0 = dimanche ; absent = tous les jours), s = jours d'école seulement, v = veille d'un jour
+  //                            d'école seulement, we = 1 fois le week-end, o = facultative, c = premier jour (AAAA-MM-JJ),
+  //                            f = dernier jour (tâche retirée : elle compte encore dans le bilan des jours d'avant),
+  //                            r = repère de la tâche commune qu'elle remplace pour cet enfant (CATALOG) : même clé k, donc mêmes coches.
+  // /config/<enfant>/cachees = JSON ["matin_Fairemonlit", …] : tâches communes masquées pour cet enfant (page d'avant le 29/11 ; toujours lu)
   // /config/ecran/<AAAAMMJJ><enfant> = "motif" : journée sans écran décidée par les parents
-  // Sans réglage enregistré (ou appareil pas connecté), children.js fait foi.
-  var SPORT_NUM = {rounds:[1,20], reps:[1,50], plankSets:[1,10], plankSec:[3,600], plankPause:[0,300], jjSets:[1,10], jjReps:[1,100], jjPause:[0,600]};
+  // Sans réglage enregistré (ou appareil pas connecté), CATALOG et children.js font foi.
+  var SPORT_NUM = {rounds:[1,20], reps:[1,50], plankSets:[1,10], plankSec:[3,600], plankPause:[0,300], jjSets:[1,10], jjReps:[1,100], jjPause:[0,600],
+                   exPause:[0,120], roundPause:[0,600]};
+  var SPORT_DEF = {exPause:10, roundPause:30};   // pauses du circuit au chrono (pas dans children.js)
+  var EXO_SEC = [0,600];                          // temps d'un exercice du circuit (0 = en répétitions)
   var EXOS = ["abdos","biceps","squats","epaules"];
+  var EXO_LABELS = {abdos:"abdos", biceps:"biceps", squats:"squats", epaules:"épaules"};
   var OWN_BLOCKS = ["matin","rentrant","apprendre","menage","sport","avant19","soir"];
   var NO_BAN = "Décision des parents";
   var parsedConf = {};
@@ -162,8 +170,117 @@
     return out;
   }
   function confText(v, max){ return typeof v==="string" ? v.replace(/[<>|\r\n\t]+/g," ").replace(/^\s+|\s+$/g,"").slice(0,max) : ""; }
+  function isDay(v){ return typeof v==="string" && /^\d\d\d\d-\d\d-\d\d$/.test(v); }
   // Clé de coche d'une tâche : le libellé sans accents ni signes (la même que les tâches de children.js depuis toujours)
   function taskKey(label){ return String(label).replace(/[^a-zA-Z0-9]/g,"").slice(0,40); }
+  // Durée lisible : 45 s · 1 min · 1 min 15 s
+  function dur(sec){
+    if(sec<60) return sec+" s";
+    var m=Math.floor(sec/60), s=sec%60;
+    return m+" min"+(s?" "+s+" s":"");
+  }
+  // Le circuit en une ligne (tâche du jour, aperçu des réglages) ; sans exercice au temps, le texte d'avant
+  function sportText(sp){
+    sp=sp||{};
+    var t=sp.t||{}, timed=EXOS.filter(function(x){ return t[x]>0; }), circ, n=sp.rounds||5, tours=n+" tour"+(n>1?"s":"");
+    if(!timed.length) circ=tours+" × "+(sp.reps||10)+" de chaque exercice";
+    else circ=tours+" ("+EXOS.map(function(x){ return EXO_LABELS[x]+" "+(t[x]>0?dur(t[x]):(sp.reps||10)+" fois"); }).join(", ")+")";
+    return circ+" · planche "+(sp.plankSets||3)+" × "+(sp.plankSec||45)+" s · "+(sp.jjSets||3)+" × "+(sp.jjReps||10)+" jumping jacks";
+  }
+
+  // ---- Les tâches communes aux trois (CATALOG), dans l'ordre de la journée ----
+  // r = repère fixe : il ne change JAMAIS, même si le libellé change ici (les tâches communes modifiées par les parents le visent).
+  // b = bloc ; e, l, n = emoji, libellé, précision ; d (jours, ou fonction de l'enfant), s, v, we, o : comme les tâches à lui.
+  // kid(cfg) = l'enfant a cette tâche au départ ; lab(cfg) / note(cfg) = libellé / précision propres à l'enfant ;
+  // href(cfg), ll = lien vers une page (chrono, guide) ; special = circuit de sport ou lave-vaisselle (règles à part).
+  // {own:"bloc"} = place de SES tâches à lui dans ce bloc (« En rentrant » : jours d'école seulement, comme toujours).
+  // L'identifiant d'une coche reste bloc + libellé de départ (taskKey) : il ne dépend pas de ce catalogue.
+  var WEEKEND=[6,0], WEEKDAYS=[1,2,3,4,5];
+  var POEM="Poésie : je relis ce que je sais + j'apprends au moins 2 lignes de plus";
+  function guide(g){ return function(c){ return "guide.html?g="+g+"&kid="+c.key; }; }
+  var CATALOG=[
+    {r:"matin_teindremaveilleuse", b:"matin", e:"💡", l:"Éteindre ma veilleuse", kid:function(c){ return c.veilleuse!==false; }},
+    {r:"matin_Allerauxtoilettes", b:"matin", e:"🚻", l:"Aller aux toilettes"},
+    {r:"matin_Fairemonlit", b:"matin", e:"🛏️", l:"Faire mon lit"},
+    {own:"matin"},
+    {r:"matin_Fairematoilette", b:"matin", e:"🧼", l:"Faire ma toilette", note:function(c){ return c.toiletteNote || "Me laver les mains et le visage + mettre du déo"; }},
+    {r:"matin_Mhabiller", b:"matin", e:"👕", l:"M'habiller"},
+    {r:"matin_Prparermonpetitdj", b:"matin", e:"🥣", l:"Préparer mon petit-déj"},
+    {r:"matin_Mangermonpetitdj", b:"matin", e:"🍞", l:"Manger mon petit-déj"},
+    {r:"matin_Dbarrassermonpetitdj", b:"matin", e:"🍽️", l:"Débarrasser mon petit-déj"},
+    {r:"matin_Nettoyermaplacetable", b:"matin", e:"🧽", l:"Nettoyer ma place à table"},
+    {r:"matin_Mebrosserlesdents", b:"matin", e:"🪥", l:"Me brosser les dents", n:"3 minutes, avec le chrono", href:guide("dents_matin"), ll:"▶ Lancer le chrono 3 min"},
+    {r:"matin_Mecoiffer", b:"matin", e:"💇", l:"Me coiffer"},
+    {r:"matin_Prendremonsacdcole", b:"matin", e:"🎒", l:"Prendre mon sac d'école", s:1},
+    {r:"rentrant_Fairemesdevoirs", b:"rentrant", e:"📚", l:"Faire mes devoirs", s:1},
+    {own:"rentrant"},
+    // le week-end, révisions + dictée avec Papa ; en semaine, la poésie (Liam et Nina)
+    {r:"apprendre_Rvisermesleons", b:"apprendre", e:"📖", d:WEEKEND,
+     lab:function(c){ return c.poetry?"Réviser mes leçons et/ou ma poésie":"Réviser mes leçons"; }, note:function(c){ return c.poetry?POEM:""; }},
+    {r:"apprendre_FairemadicteavecPapa", b:"apprendre", e:"✍️", l:"Faire ma dictée avec Papa", d:WEEKEND},
+    {r:"apprendre_Rvisermaposieousilnyenapasunedemesleons", b:"apprendre", e:"📖", l:"Réviser ma poésie (ou, s'il n'y en a pas, une de mes leçons)", n:POEM, d:WEEKDAYS,
+     kid:function(c){ return !!c.poetry; }},
+    {r:"apprendre_Lireaumoinsunepagedemonlivre", b:"apprendre", e:"📚", l:"Lire au moins une page de mon livre"},
+    {own:"apprendre"},
+    // ménage de la chambre : le mercredi, et 1 fois le week-end (même coche que le mercredi pour les trois premières)
+    {r:"menage_Passerlaspirateurdansmachambre", b:"menage", e:"🧹", l:"Passer l'aspirateur dans ma chambre", d:[3]},
+    {r:"menage_Fairelapoussire", b:"menage", e:"🌬️", l:"Faire la poussière", d:[3]},
+    {r:"menage_Passerlalingette", b:"menage", e:"🧽", l:"Passer la lingette", d:[3]},
+    {r:"menage_Passerlaspirateurdansmachambre_we", b:"menage", e:"🧹", l:"Passer l'aspirateur dans ma chambre", n:"1 fois ce week-end (samedi ou dimanche)", we:1},
+    {r:"menage_Fairelapoussire_we", b:"menage", e:"🌬️", l:"Faire la poussière", n:"1 fois ce week-end", we:1},
+    {r:"menage_Passerlalingette_we", b:"menage", e:"🧽", l:"Passer la lingette", n:"1 fois ce week-end", we:1},
+    {r:"menage_Viderlacorbeilledemachambre", b:"menage", e:"🗑️", l:"Vider la corbeille de ma chambre", n:"1 fois ce week-end", we:1},
+    {r:"menage_Nettoyermafentrelintrieurseulement", b:"menage", e:"🪟", l:"Nettoyer ma fenêtre (à l'intérieur seulement)", n:"1 fois ce week-end · jamais l'extérieur", we:1,
+     href:guide("fenetre"), ll:"▶ Voir comment faire"},
+    {r:"menage_Nettoyerlemiroirdemachambre", b:"menage", e:"🪞", l:"Nettoyer le miroir de ma chambre", n:"1 fois ce week-end", we:1},
+    {r:"menage_retour_manager", b:"menage", e:"💬", we:1, kid:function(c){ return !!c.managedBy; },
+     lab:function(c){ return "Écouter le retour de "+(c.managedBy||{}).name+" sur ma fenêtre"; }, n:"Il est mon manager : je corrige ce qu'il me montre"},
+    {r:"menage_verif_manager", b:"menage", e:"🧑‍🏫", we:1, kid:function(c){ return !!c.manages; },
+     lab:function(c){ return "Vérifier la fenêtre de "+(c.manages||{}).name+" (je suis son manager)"; },
+     note:function(c){ return "Après que "+(c.manages||{}).name+" a fini : je contrôle, puis je lui fais mon retour"; },
+     href:function(c){ return c.manages?"guide.html?g=verif&kid="+c.key+"&of="+c.manages.key:null; }, ll:"▶ Voir quoi vérifier"},
+    {own:"menage"},
+    {r:"sport_Moncircuitsportdujour", b:"sport", e:"🏋️", l:"Mon circuit sport du jour", special:"sport",
+     href:function(c){ return "sport.html?kid="+c.key; }, ll:"▶ Voir les exercices"},
+    {r:"sport_Bougerdehorsenplus", b:"sport", e:"🏃", l:"Bouger dehors en plus", n:"Bouger pour de vrai (vélo, foot, balade active...) · si j'en ai envie", d:WEEKEND, o:1},
+    {own:"sport"},
+    {r:"avant19_Choisirlordredepassageladouche", b:"avant19", e:"📋", l:"Choisir l'ordre de passage à la douche", n:"Je décide qui passe en premier, en deuxième et en troisième",
+     kid:function(c){ return !!c.showerLead; }},
+    {r:"avant19_Prendremadouche", b:"avant19", e:"🚿", l:"Prendre ma douche", n:"Avant 19 h · quand j'ai fini, je préviens le suivant"},
+    {r:"avant19_Vrifierquetoutlemondesuitlepassage", b:"avant19", e:"👀", l:"Vérifier que tout le monde suit le passage", n:"Chacun prévient le suivant, personne ne traîne : tout fini avant 19 h",
+     kid:function(c){ return !!c.showerLead; }},
+    {r:"avant19_Melaverlescheveux", b:"avant19", e:"🧴", l:"Me laver les cheveux", d:function(c){ return c.hairDays||[3,0]; }},
+    {r:"avant19_Memettreenpyjama", b:"avant19", e:"🛌", l:"Me mettre en pyjama",
+     note:function(c){ return c.keepClothes?"T-shirt, sous-vêtements et chaussettes dans le linge sale. Je GARDE mon pull et mon pantalon pour demain.":"Mes vêtements du jour dans le linge sale"; }},
+    {r:"avant19_Prparermesvtementspourdemain", b:"avant19", e:"👚", l:"Préparer mes vêtements pour demain",
+     note:function(c){ return c.keepClothes?"Pull et pantalon d'aujourd'hui + t-shirt, sous-vêtements et chaussettes propres":""; }},
+    // Tant que l'état de la maison n'est pas branché, la tâche habituelle reste ; ensuite c'est le bouton « Lancé » des parents qui la déclenche.
+    // Elle est toujours comptée dans la numérotation des identifiants, puis retirée : les identifiants des autres tâches
+    // ne dépendent pas de la maison branchée ou non (le bilan, qui ne la branche pas, retrouve les mêmes). Jamais modifiable.
+    {r:"avant19_Viderlelavevaisselle", b:"avant19", e:"🍽️", l:"Vider le lave-vaisselle", n:"D'abord je vérifie qu'il est propre. Si je ne sais pas, j'envoie un SMS pour demander si je dois le faire.",
+     special:"fallback"},
+    {r:"avant19_Jevrifiequemeschaussuressontbienrangesda", b:"avant19", e:"👟", l:"Je vérifie que mes chaussures sont bien rangées dans le meuble à chaussures"},
+    {own:"avant19"},
+    // LE SOIR — cuisine/tâches d'abord (ses tâches à lui), puis coucher
+    {own:"soir"},
+    {r:"soir_Rangermachambre", b:"soir", e:"✨", l:"Ranger ma chambre"},
+    {r:"soir_Mebrosserlesdentsengrand", b:"soir", e:"⏱️", l:"Me brosser les dents en grand", n:"3 min à la main + 2 min à la brosse électrique", href:guide("dents_soir"), ll:"▶ Lancer le chrono 3 + 2 min"},
+    {r:"soir_Fairemonbaindebouche", b:"soir", e:"🫧", l:"Faire mon bain de bouche", n:"Après le brossage"},
+    {r:"soir_Branchermontlphoneencharge", b:"soir", e:"📱", l:"Brancher mon téléphone en charge"},
+    {r:"soir_Branchermonordimasourisetmesconsolesench", b:"soir", e:"🔌", l:"Brancher mon ordi, ma souris et mes consoles en charge"},
+    {r:"soir_Mettremonrveil6h45auplustard", b:"soir", e:"⏰", l:"Mettre mon réveil à 6h45 (au plus tard)", v:1},   // veille d'école seulement
+    {r:"soir_Prparermonsacpourdemain", b:"soir", e:"🎒", l:"Préparer mon sac pour demain", v:1},
+    {r:"soir_Allerauxtoilettesavantdemecoucher", b:"soir", e:"🚻", l:"Aller aux toilettes avant de me coucher"}
+  ];
+  var CAT_BY_R={}, CAT_POS={}, OWN_POS={};
+  CATALOG.forEach(function(item, i){ if(item.own) OWN_POS[item.own]=i; else { CAT_BY_R[item.r]=item; CAT_POS[item.r]=i; } });
+
+  // La tâche commune telle qu'au départ pour cet enfant, au format des réglages (null : il ne l'a pas au départ)
+  function catDefault(item, cfg){
+    if(!item || item.own || (item.kid && !item.kid(cfg))) return null;
+    var l=item.lab?item.lab(cfg):item.l, n=item.note?item.note(cfg):item.n, d=typeof item.d==="function"?item.d(cfg):item.d;
+    return {r:item.r, k:taskKey(l), b:item.b, e:item.e, l:l, n:n||"", d:d?d.slice():null, s:!!item.s, v:!!item.v, we:!!item.we, o:!!item.o, c:"", f:""};
+  }
 
   // Les tâches propres à l'enfant écrites dans children.js, au format des réglages
   function defaultOwn(cfg){
@@ -171,7 +288,7 @@
     [["morningExtra","matin"],["afterSchoolExtra","rentrant"],["sportExtra","sport"],["eveningExtra","soir"]].forEach(function(p){
       (cfg[p[0]]||[]).forEach(function(x){
         out.push({k:taskKey(x.label), b:p[1], e:x.emoji||"", l:x.label, n:x.note||"", d:x.days?x.days.slice():null,
-                  s:!!x.schoolOnly, we:!!(x.weekendOnly || x.scope==="weekend"), o:!!x.optional, c:""});
+                  s:!!x.schoolOnly, v:false, we:!!(x.weekendOnly || x.scope==="weekend"), o:!!x.optional, c:"", f:""});
       });
     });
     return out;
@@ -182,9 +299,11 @@
       if(!x || typeof x!=="object") return;
       var l=confText(x.l,80);
       if(!l) return;
-      out.push({k:/^[A-Za-z0-9]{1,40}$/.test(x.k||"")?x.k:taskKey(l), b:OWN_BLOCKS.indexOf(x.b)!==-1?x.b:"soir",
-                e:confText(x.e,8), l:l, n:confText(x.n,120), d:dayList(x.d), s:!!x.s, we:!!x.we, o:!!x.o,
-                c:/^\d\d\d\d-\d\d-\d\d$/.test(x.c||"")?x.c:""});
+      var o={k:/^[A-Za-z0-9]{1,40}$/.test(x.k||"")?x.k:taskKey(l), b:OWN_BLOCKS.indexOf(x.b)!==-1?x.b:"soir",
+             e:confText(x.e,8), l:l, n:confText(x.n,120), d:dayList(x.d), s:!!x.s, v:!!x.v, we:!!x.we, o:!!x.o,
+             c:isDay(x.c)?x.c:"", f:isDay(x.f)?x.f:""};
+      if(typeof x.r==="string" && /^[A-Za-z0-9_]{1,60}$/.test(x.r)) o.r=x.r;
+      out.push(o);
     });
     return out;
   }
@@ -192,16 +311,19 @@
   function kidCfg(cfg){
     if(!cfg || !cfg.key || cfg.merged) return cfg;
     var g=confGroup(cfg.key), sp=parseConf(g.sport), own=parseConf(g.taches), hid=parseConf(g.cachees);
-    var out={}, k, s={}, w={}, n={}, base=cfg.sport||{}, bw=cfg.sportWeights||{}, bn=cfg.sportNotes||{}, days=[3,0], v, dd;
+    var out={}, k, s={}, w={}, n={}, tt={}, base=cfg.sport||{}, bw=cfg.sportWeights||{}, bn=cfg.sportNotes||{}, days=[3,0], v, dd;
     for(k in cfg){ if(cfg.hasOwnProperty(k)) out[k]=cfg[k]; }
-    for(k in base){ if(base.hasOwnProperty(k)) s[k]=base[k]; }
-    EXOS.forEach(function(x){ w[x]=bw[x]||""; n[x]=bn[x]||""; });
+    for(k in base){ if(base.hasOwnProperty(k) && k!=="t") s[k]=base[k]; }
+    for(k in SPORT_DEF){ if(SPORT_DEF.hasOwnProperty(k) && typeof s[k]!=="number") s[k]=SPORT_DEF[k]; }
+    EXOS.forEach(function(x){ w[x]=bw[x]||""; n[x]=bn[x]||""; tt[x]=(base.t && intIn(base.t[x],EXO_SEC)) || 0; });
     if(sp && typeof sp==="object"){
       for(k in SPORT_NUM){ if(SPORT_NUM.hasOwnProperty(k) && sp.hasOwnProperty(k)){ v=intIn(sp[k],SPORT_NUM[k]); if(v!==null) s[k]=v; } }
+      if(sp.t && typeof sp.t==="object") EXOS.forEach(function(x){ if(sp.t.hasOwnProperty(x)){ var tv=intIn(sp.t[x],EXO_SEC); if(tv!==null) tt[x]=tv; } });
       if(sp.w && typeof sp.w==="object") EXOS.forEach(function(x){ if(typeof sp.w[x]==="string") w[x]=confText(sp.w[x],40); });
       if(sp.n && typeof sp.n==="object") EXOS.forEach(function(x){ if(typeof sp.n[x]==="string") n[x]=confText(sp.n[x],120); });
       dd=dayList(sp.days); if(dd) days=dd;
     }
+    s.t=tt;
     out.sport=s; out.sportWeights=w; out.sportNotes=n; out.sportDays=days;
     out.ownFromConf=(own instanceof Array);
     out.own=out.ownFromConf?cleanOwn(own):defaultOwn(cfg);
@@ -227,130 +349,78 @@
   }
 
   // ---- Construction des tâches du jour ----
-  // opts.noOwn : sans les tâches propres à l'enfant ; opts.keepHidden : garde les tâches communes masquées (marquées hidden)
+  // Une tâche réglée par les parents tombe-t-elle ce jour-là ? (ses jours, l'école, ses dates de début et de fin)
+  function entryOn(x, dow, td, school, schoolT, isWeekend){
+    if(x.c && td<x.c) return false;      // ajoutée après ce jour-là (bilan d'une semaine passée)
+    if(x.f && td>x.f) return false;      // retirée avant ce jour-là : elle compte encore pour les jours d'avant
+    if(x.d && x.d.indexOf(dow)===-1) return false;
+    if(x.s && !school) return false;
+    if(x.v && !schoolT) return false;    // veille d'un jour d'école
+    if(x.we && !isWeekend) return false; // « 1 fois le week-end » = samedi OU dimanche
+    return true;
+  }
+  // Tâches communes modifiées pour cet enfant : repère -> son entrée (la première, s'il y en avait deux)
+  function overrides(own){ var o={}; own.forEach(function(x){ if(x.r && !o[x.r]) o[x.r]=x; }); return o; }
+  // Tâche commune modifiée restée à son moment : elle prend la place de la tâche d'origine (pas celle de ses tâches à lui)
+  function atHome(x){ var it=x.r?CAT_BY_R[x.r]:null; return !!(it && it.b===x.b); }
+
+  // opts.noOwn : sans ses tâches à lui ni les tâches communes modifiées ; opts.keepHidden : garde les tâches communes masquées (marquées hidden)
   function buildTasks(cfg, today, tomorrow, opts){
     cfg=kidCfg(cfg);
     opts=opts||{};
     var dow=today.getDay(), td=ymd(today);
     var st=dayState(today,cfg), stm=dayState(tomorrow,cfg);
     var school=st.school, schoolT=stm.school;
-    var isWed=(dow===3), isWeekend=(dow===0||dow===6);
+    var isWeekend=(dow===0||dow===6);
     var restDay=isRestDay(today);   // jours de repos : « Avant 19 h » ne conditionne pas les écrans
-    var hairDays=cfg.hairDays||[3,0];
-    var own=opts.noOwn?[]:(cfg.own||[]), safe=!!cfg.ownFromConf;
+    var own=opts.noOwn?[]:(cfg.own||[]), safe=!!cfg.ownFromConf, ovr=overrides(own);
     var t=[];
+    function on(x){ return entryOn(x, dow, td, school, schoolT, isWeekend); }
 
-    function visOwn(x){
-      if(x.c && td<x.c) return false;                    // ajoutée après ce jour-là (bilan d'une semaine passée)
-      if(x.d && x.d.indexOf(dow)===-1) return false;
-      if(x.s && !school) return false;
-      if(x.we && !isWeekend) return false;               // « 1 fois le week-end » = samedi OU dimanche
-      return true;
-    }
-    // Ses tâches à lui (réglages des parents, sinon children.js), à leur place dans le bloc
-    function pushOwn(block){
-      own.forEach(function(x){
-        if(x.b!==block || !visOwn(x)) return;
-        t.push({block:block, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
+    // Tâche réglée par les parents (la sienne, ou une tâche commune modifiée pour lui), à sa place dans le bloc
+    function pushConf(x){
+      if(!on(x)) return;
+      var item=x.r?CAT_BY_R[x.r]:null, href=(item && item.href)?item.href(cfg):null;
+      var task={block:x.b, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
                 note:x.n?(safe?esc(x.n):x.n):undefined, scope:x.we?"weekend":"daily", optional:!!x.o,
-                key:x.k, raw:x.l, own:true});
-      });
+                key:x.k, raw:x.l, own:true};
+      if(item) task.common=item.r;
+      if(href){ task.href=href; task.linkLabel=item.ll; }
+      t.push(task);
     }
 
-    // MATIN (tous les jours)
-    if(cfg.veilleuse!==false) t.push({block:"matin", emoji:"💡", label:"Éteindre ma veilleuse"});
-    t.push({block:"matin", emoji:"🚻", label:"Aller aux toilettes"});
-    t.push({block:"matin", emoji:"🛏️", label:"Faire mon lit"});
-    pushOwn("matin");
-    t.push({block:"matin", emoji:"🧼", label:"Faire ma toilette", note: cfg.toiletteNote || "Me laver les mains et le visage + mettre du déo"});
-    t.push({block:"matin", emoji:"👕", label:"M'habiller"});
-    t.push({block:"matin", emoji:"🥣", label:"Préparer mon petit-déj"});
-    t.push({block:"matin", emoji:"🍞", label:"Manger mon petit-déj"});
-    t.push({block:"matin", emoji:"🍽️", label:"Débarrasser mon petit-déj"});
-    t.push({block:"matin", emoji:"🧽", label:"Nettoyer ma place à table"});
-    t.push({block:"matin", emoji:"🪥", label:"Me brosser les dents", note:"3 minutes, avec le chrono", href:"guide.html?g=dents_matin&kid="+cfg.key, linkLabel:"▶ Lancer le chrono 3 min"});
-    t.push({block:"matin", emoji:"💇", label:"Me coiffer"});
-    if(school) t.push({block:"matin", emoji:"🎒", label:"Prendre mon sac d'école"});
-
-    // EN RENTRANT (jours d'école)
-    if(school){
-      t.push({block:"rentrant", emoji:"📚", label:"Faire mes devoirs"});
-      pushOwn("rentrant");
-    }
-
-    // APPRENDRE ET LIRE (tous les jours) — le week-end, révisions + dictée avec Papa
-    if(isWeekend){
-      t.push({block:"apprendre", emoji:"📖", label:cfg.poetry?"Réviser mes leçons et/ou ma poésie":"Réviser mes leçons",
-        note:cfg.poetry?"Poésie : je relis ce que je sais + j'apprends au moins 2 lignes de plus":undefined});
-      t.push({block:"apprendre", emoji:"✍️", label:"Faire ma dictée avec Papa"});
-    } else if(cfg.poetry){
-      t.push({block:"apprendre", emoji:"📖", label:"Réviser ma poésie (ou, s'il n'y en a pas, une de mes leçons)", note:"Poésie : je relis ce que je sais + j'apprends au moins 2 lignes de plus"});
-    }
-    t.push({block:"apprendre", emoji:"📚", label:"Lire au moins une page de mon livre"});
-    pushOwn("apprendre");
-
-    // MÉNAGE CHAMBRE : mercredi + 1 fois le week-end
-    if(isWed){
-      t.push({block:"menage", emoji:"🧹", label:"Passer l'aspirateur dans ma chambre", scope:"daily"});
-      t.push({block:"menage", emoji:"🌬️", label:"Faire la poussière", scope:"daily"});
-      t.push({block:"menage", emoji:"🧽", label:"Passer la lingette", scope:"daily"});
-    }
-    if(isWeekend){
-      t.push({block:"menage", emoji:"🧹", label:"Passer l'aspirateur dans ma chambre", note:"1 fois ce week-end (samedi ou dimanche)", scope:"weekend"});
-      t.push({block:"menage", emoji:"🌬️", label:"Faire la poussière", note:"1 fois ce week-end", scope:"weekend"});
-      t.push({block:"menage", emoji:"🧽", label:"Passer la lingette", note:"1 fois ce week-end", scope:"weekend"});
-      t.push({block:"menage", emoji:"🗑️", label:"Vider la corbeille de ma chambre", note:"1 fois ce week-end", scope:"weekend"});
-      t.push({block:"menage", emoji:"🪟", label:"Nettoyer ma fenêtre (à l'intérieur seulement)", note:"1 fois ce week-end · jamais l'extérieur", scope:"weekend", href:"guide.html?g=fenetre&kid="+cfg.key, linkLabel:"▶ Voir comment faire"});
-      t.push({block:"menage", emoji:"🪞", label:"Nettoyer le miroir de ma chambre", note:"1 fois ce week-end", scope:"weekend"});
-      if(cfg.managedBy) t.push({block:"menage", emoji:"💬", label:"Écouter le retour de "+cfg.managedBy.name+" sur ma fenêtre", note:"Il est mon manager : je corrige ce qu'il me montre", scope:"weekend"});
-      if(cfg.manages) t.push({block:"menage", emoji:"🧑‍🏫", label:"Vérifier la fenêtre de "+cfg.manages.name+" (je suis son manager)", note:"Après que "+cfg.manages.name+" a fini : je contrôle, puis je lui fais mon retour", scope:"weekend", href:"guide.html?g=verif&kid="+cfg.key+"&of="+cfg.manages.key, linkLabel:"▶ Voir quoi vérifier"});
-    }
-    pushOwn("menage");
-
-    // SPORT : circuit du jour (ouvre la page d'exercices de l'enfant)
-    var sp=cfg.sport||{};
-    var sportMust=(cfg.sportDays||[3,0]).indexOf(dow)!==-1;   // obligatoire : mercredi et dimanche, sauf réglage des parents
-    t.push({block:"sport", emoji:"🏋️", label:"Mon circuit sport du jour",
-      note:(sp.rounds||5)+" tours × "+(sp.reps||10)+" de chaque exercice · planche "+(sp.plankSets||3)+" × "+(sp.plankSec||45)+" s · "+(sp.jjSets||3)+" × "+(sp.jjReps||10)+" jumping jacks"+(sportMust?"":" · si j'en ai envie"),
-      optional:!sportMust,
-      href:"sport.html?kid="+cfg.key, linkLabel:"▶ Voir les exercices"});
-    if(isWeekend) t.push({block:"sport", emoji:"🏃", label:"Bouger dehors en plus", note:"Bouger pour de vrai (vélo, foot, balade active...) · si j'en ai envie", optional:true});
-    pushOwn("sport");
-
-    // AVANT 19 H : douche (+ cheveux), entre 18 h et 19 h
-    if(cfg.showerLead) t.push({block:"avant19", emoji:"📋", label:"Choisir l'ordre de passage à la douche", note:"Je décide qui passe en premier, en deuxième et en troisième"});
-    t.push({block:"avant19", emoji:"🚿", label:"Prendre ma douche", note:"Avant 19 h · quand j'ai fini, je préviens le suivant"});
-    if(cfg.showerLead) t.push({block:"avant19", emoji:"👀", label:"Vérifier que tout le monde suit le passage", note:"Chacun prévient le suivant, personne ne traîne : tout fini avant 19 h"});
-    if(hairDays.indexOf(dow)!==-1) t.push({block:"avant19", emoji:"🧴", label:"Me laver les cheveux"});
-    if(cfg.keepClothes){
-      t.push({block:"avant19", emoji:"🛌", label:"Me mettre en pyjama", note:"T-shirt, sous-vêtements et chaussettes dans le linge sale. Je GARDE mon pull et mon pantalon pour demain."});
-      t.push({block:"avant19", emoji:"👚", label:"Préparer mes vêtements pour demain", note:"Pull et pantalon d'aujourd'hui + t-shirt, sous-vêtements et chaussettes propres"});
-    } else {
-      t.push({block:"avant19", emoji:"🛌", label:"Me mettre en pyjama", note:"Mes vêtements du jour dans le linge sale"});
-      t.push({block:"avant19", emoji:"👚", label:"Préparer mes vêtements pour demain"});
-    }
-
-    // Tant que l'état de la maison n'est pas branché, la tâche habituelle reste ; ensuite c'est le bouton « Lancé » des parents qui la déclenche.
-    // Elle est toujours comptée dans la numérotation des identifiants, puis retirée : les identifiants des autres tâches
-    // ne dépendent pas de la maison branchée ou non (le bilan, qui ne la branche pas, retrouve les mêmes).
-    t.push({block:"avant19", emoji:"🍽️", label:"Vider le lave-vaisselle", note:"D'abord je vérifie qu'il est propre. Si je ne sais pas, j'envoie un SMS pour demander si je dois le faire.", fallback:true});
-
-    t.push({block:"avant19", emoji:"👟", label:"Je vérifie que mes chaussures sont bien rangées dans le meuble à chaussures"});
-    pushOwn("avant19");
-
-    // LE SOIR (tous les jours) — cuisine/tâches d'abord, puis coucher
-    pushOwn("soir");
-    t.push({block:"soir", emoji:"✨", label:"Ranger ma chambre"});
-    t.push({block:"soir", emoji:"⏱️", label:"Me brosser les dents en grand", note:"3 min à la main + 2 min à la brosse électrique", href:"guide.html?g=dents_soir&kid="+cfg.key, linkLabel:"▶ Lancer le chrono 3 + 2 min"});
-    t.push({block:"soir", emoji:"🫧", label:"Faire mon bain de bouche", note:"Après le brossage"});
-    t.push({block:"soir", emoji:"📱", label:"Brancher mon téléphone en charge"});
-    t.push({block:"soir", emoji:"🔌", label:"Brancher mon ordi, ma souris et mes consoles en charge"});
-    if(schoolT) t.push({block:"soir", emoji:"⏰", label:"Mettre mon réveil à 6h45 (au plus tard)"}); // veille d'école seulement
-    if(schoolT) t.push({block:"soir", emoji:"🎒", label:"Préparer mon sac pour demain"});
-    t.push({block:"soir", emoji:"🚻", label:"Aller aux toilettes avant de me coucher"});
+    CATALOG.forEach(function(item){
+      if(item.own){
+        if(item.own==="rentrant" && !school) return;   // « En rentrant » : jours d'école seulement
+        own.forEach(function(x){ if(x.b===item.own && !atHome(x)) pushConf(x); });
+        return;
+      }
+      var ov=ovr[item.r], x, task, h;
+      if(item.special==="fallback"){   // lave-vaisselle : jamais modifié
+        t.push({block:item.b, emoji:item.e, label:item.l, note:item.n, fallback:true});
+        return;
+      }
+      if(item.special==="sport"){      // circuit du jour (ouvre la page d'exercices) : seuls ses enfants se règlent ici, le reste dans le sport
+        if(ov && !on(ov)) return;      // retiré pour cet enfant
+        var sp=cfg.sport||{}, sportMust=(cfg.sportDays||[3,0]).indexOf(dow)!==-1;   // obligatoire : mercredi et dimanche, sauf réglage des parents
+        t.push({block:"sport", emoji:item.e, label:item.l, note:sportText(sp)+(sportMust?"":" · si j'en ai envie"),
+                optional:!sportMust, href:item.href(cfg), linkLabel:item.ll});
+        return;
+      }
+      if(ov){ if(ov.b===item.b) pushConf(ov); return; }   // modifiée pour lui (autre moment : à la place de ses tâches à lui de ce moment)
+      x=catDefault(item, cfg);
+      if(!x || !on(x)) return;
+      task={block:item.b, emoji:item.e, label:x.l};
+      if(x.n) task.note=x.n;
+      if(x.we) task.scope="weekend";
+      if(x.o) task.optional=true;
+      h=item.href?item.href(cfg):null;
+      if(h){ task.href=h; task.linkLabel=item.ll; }
+      t.push(task);
+    });
 
     // Identifiant stable : bloc + libellé (le même samedi et dimanche, sur tous les appareils) ;
-    // pour ses tâches à lui, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche)
+    // pour ses tâches à lui et les tâches communes modifiées, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche)
     var seen={}, hidden=cfg.hidden||[];
     t.forEach(function(task){
       task.scope=task.scope||"daily";
@@ -358,10 +428,36 @@
       var id=task.block+"_"+(task.key!=null?task.key:taskKey(task.label));
       seen[id]=(seen[id]||0)+1;
       task.id=seen[id]>1?id+"_"+seen[id]:id;
-      if(!task.own && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant
+      if(!task.own && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant (page d'avant)
     });
     var live=houseLive(cfg.key);
     return t.filter(function(task){ return (opts.keepHidden || !task.hidden) && !(task.fallback && live); });
+  }
+
+  // Toutes les tâches d'un enfant, pour la page des réglages, dans l'ordre de la journée (tous les jours confondus) :
+  // [{x : la tâche au format des réglages, i : sa place dans la liste de l'enfant (-1 : tâche commune telle qu'au départ),
+  //   item : la tâche commune (sinon null), hidden : masquée par la page d'avant, pos : rang dans la journée}].
+  // Le lave-vaisselle n'y est pas (tuile de la maison).
+  function allTasks(cfgRaw){
+    var cfg=kidCfg(cfgRaw), own=cfg.own||[], ovr=overrides(own), hid=cfg.hidden||[], out=[];
+    CATALOG.forEach(function(item, p){
+      if(item.own){
+        own.forEach(function(x, i){ if(x.b===item.own && !atHome(x)) out.push({x:x, i:i, item:(x.r && CAT_BY_R[x.r]) || null, pos:p+(i+1)/1000}); });
+        return;
+      }
+      if(item.special==="fallback") return;
+      var ov=ovr[item.r], x;
+      if(ov){ if(ov.b===item.b) out.push({x:ov, i:own.indexOf(ov), item:item, pos:p}); return; }
+      x=catDefault(item, cfg);
+      if(x) out.push({x:x, i:-1, item:item, pos:p, hidden:hid.indexOf(x.b+"_"+x.k)!==-1});
+    });
+    return out;
+  }
+  // La tâche x (au format des réglages) tombe-t-elle ce jour-là pour cet enfant ?
+  function entryOnDay(cfgRaw, x, day){
+    var cfg=kidCfg(cfgRaw), dow=day.getDay(), school=dayState(day,cfg).school;
+    if(x.b==="rentrant" && !school && !(x.r && atHome(x))) return false;   // ses tâches « en rentrant » : jours d'école seulement
+    return entryOn(x, dow, ymd(day), school, dayState(addDays(day,1),cfg).school, dow===0||dow===6);
   }
 
   // ---- Mémorisation des coches ----
@@ -694,7 +790,8 @@
     linkTo:linkTo, dateParams:dateParams, qs:qs, storageKey:storageKey,
     // réglages des parents (reglages.js, sport.js, bilan.js)
     kidCfg:kidCfg, defaultOwn:defaultOwn, taskKey:taskKey, confSig:confSig, screenBan:screenBan, banKey:banKey,
-    esc:esc, extraTasks:extraTasks, givenAt:givenAt, periodKey:periodKey, weekendKey:weekendKey,
-    SPORT_NUM:SPORT_NUM, EXOS:EXOS, OWN_BLOCKS:OWN_BLOCKS, NO_BAN:NO_BAN
+    esc:esc, extraTasks:extraTasks, givenAt:givenAt, periodKey:periodKey, weekendKey:weekendKey, sameText:sameText,
+    CATALOG:CATALOG, catDefault:catDefault, allTasks:allTasks, entryOnDay:entryOnDay, sportText:sportText, dur:dur,
+    SPORT_NUM:SPORT_NUM, SPORT_DEF:SPORT_DEF, EXO_SEC:EXO_SEC, EXOS:EXOS, OWN_BLOCKS:OWN_BLOCKS, NO_BAN:NO_BAN
   };
 })();
