@@ -396,17 +396,21 @@
     var isWeekend=(dow===0||dow===6);
     var restDay=isRestDay(today);   // jours de repos : « Avant 19 h » ne conditionne pas les écrans
     var own=opts.noOwn?[]:(cfg.own||[]), safe=!!cfg.ownFromConf, ovr=overrides(own);
-    var t=[];
+    var t=[], away=[];   // away : tâches communes modifiées qui ne seraient pas là ce jour-là sans le réglage des parents (identifiants)
     function on(x){ return entryOn(x, dow, td, school, schoolT, isWeekend); }
 
     // Tâche réglée par les parents (la sienne, ou une tâche commune modifiée pour lui), à sa place dans le bloc
     function pushConf(x){
       if(!on(x)) return;
-      var item=catItem(x.r), href=(item && item.href)?item.href(cfg):null;
+      var item=catItem(x.r), href=(item && item.href)?item.href(cfg):null, def;
       var task={block:x.b, emoji:safe?esc(x.e||"📌"):(x.e||"📌"), label:safe?esc(x.l):x.l,
                 note:x.n?(safe?esc(x.n):x.n):undefined, scope:x.we?"weekend":"daily", optional:!!x.o,
                 key:x.k, raw:x.l, own:true};
-      if(item) task.common=item.r;
+      if(item){
+        task.common=item.r;
+        def=catDefault(item, cfg);   // telle qu'au départ : pas pour lui, pas ce jour-là ou pas à ce moment, elle n'est pas à sa place
+        if(!(def && def.b===x.b && on(def))) away.push(task);
+      }
       if(href){ task.href=href; task.linkLabel=item.ll; }
       t.push(task);
     }
@@ -425,8 +429,9 @@
       if(item.special==="sport"){      // circuit du jour (ouvre la page d'exercices) : seuls ses enfants se règlent ici, le reste dans le sport
         if(ovs && !ovs.some(on)) return;   // réglé pour cet enfant, et aucune de ses entrées ne couvre ce jour (retiré)
         var sp=cfg.sport||{}, sportMust=(cfg.sportDays||[3,0]).indexOf(dow)!==-1;   // obligatoire : mercredi et dimanche, sauf réglage des parents
+        // circuit : la seule tâche que « Terminé » de la page sport coche (pas une autre tâche avec un lien mise au moment Sport)
         task={block:"sport", emoji:item.e, label:item.l, note:sportText(sp)+(sportMust?"":" · si j'en ai envie"),
-              optional:!sportMust, href:item.href(cfg), linkLabel:item.ll};
+              optional:!sportMust, href:item.href(cfg), linkLabel:item.ll, circuit:true};
         if(ovs) task.conf=true;        // remis par les parents : plus masqué par la page d'avant
         t.push(task);
         return;
@@ -445,14 +450,24 @@
     });
 
     // Identifiant stable : bloc + libellé (le même samedi et dimanche, sur tous les appareils) ;
-    // pour ses tâches à lui et les tâches communes modifiées, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche)
-    var seen={}, hidden=cfg.hidden||[];
+    // pour ses tâches à lui et les tâches communes modifiées, bloc + clé (la coche ne se perd pas quand les parents renomment la tâche).
+    // Deux tâches du même identifiant le même jour (le ménage du mercredi mis aussi le week-end, avec celui du week-end : même clé) :
+    // il reste à la première qui est à sa place ce jour-là (pas à une tâche commune que le réglage des parents y amène : voir away),
+    // qui garde ainsi ses coches ; les autres prennent _2, _3… dans l'ordre de la journée. Sans réglage des parents, rien ne change.
+    var same={}, ids=[], hidden=cfg.hidden||[];
     t.forEach(function(task){
       task.scope=task.scope||"daily";
       task.gate=!!blockInfo(task.block).gate && !task.optional && !(restDay && task.block==="avant19");
       var id=task.block+"_"+(task.key!=null?task.key:taskKey(task.label));
-      seen[id]=(seen[id]||0)+1;
-      task.id=seen[id]>1?id+"_"+seen[id]:id;
+      if(!hasKey(same, id)){ same[id]=[]; ids.push(id); }
+      same[id].push(task);
+    });
+    ids.forEach(function(id){
+      var g=same[id], first=0, n=2, i;
+      for(i=0;i<g.length;i++){ if(away.indexOf(g[i])===-1){ first=i; break; } }
+      for(i=0;i<g.length;i++) g[i].id=i===first?id:id+"_"+(n++);
+    });
+    t.forEach(function(task){
       if(!task.own && !task.conf && hidden.indexOf(task.id)!==-1) task.hidden=true;   // tâche commune masquée pour cet enfant (page d'avant)
     });
     var live=houseLive(cfg.key);

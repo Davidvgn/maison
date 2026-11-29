@@ -288,8 +288,13 @@
   // base (facultatif) : la valeur lue dans la base au moment où la page a calculé la nouvelle (réglages, bilan) ;
   // l'écriture ne part que si la base a encore cette valeur (voir send), sinon elle est abandonnée et signalée :
   // un réglage fait sans réseau, renvoyé des heures plus tard, n'écrase pas ce que l'autre parent a changé entre-temps.
-  function enqueue(path, v, base){
-    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base, alts = null;
+  // then (facultatif) : écritures simples [{p, v}] qui la suivent (réglages d'un enfant, puis ses tâches ponctuelles). Gardées avec
+  // elle dans la file, elles y entrent à sa place quand elle est appliquée, et sont abandonnées avec elle : la page peut être
+  // quittée entre-temps, la suivante finit l'envoi. Chacune garde l'id de l'écriture qui l'a apportée (o, voir sent).
+  var PATH_OK = /^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*$/;
+  function newId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function enqueue(path, v, base, then){
+    var q = readQ(), out = [], i, cas = base !== undefined, b = base == null ? null : base, alts = null, after = [];
     for(i = 0; i < q.length; i++){
       if(q[i].p !== path){ out.push(q[i]); continue; }
       if(cas && q[i].cas){
@@ -299,9 +304,15 @@
         alts = (q[i].alts || []).slice();
         if(q[i].s || (inflight && inflight.id === q[i].id)) alts.push(q[i].v == null ? null : q[i].v);
       }
+      // celles qui suivaient l'écriture remplacée suivent la nouvelle, avant les siennes (sa valeur contient leur changement)
+      if(q[i].then) after = after.concat(q[i].then);
     }
-    var op = {p: path, v: v == null ? null : v, t: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)};
+    var op = {p: path, v: v == null ? null : v, t: Date.now(), id: newId()};
     if(cas){ op.cas = 1; op.b = b; if(alts && alts.length) op.alts = alts.slice(-5); }
+    for(i = 0; then && i < then.length; i++){
+      if(then[i] && PATH_OK.test(String(then[i].p))) after.push({p: then[i].p, v: then[i].v == null ? null : then[i].v, o: op.id});
+    }
+    if(after.length) op.then = after;
     out.push(op);
     writeQ(out);
     notify();
@@ -347,7 +358,7 @@
   // Lecture ponctuelle d'un emplacement, sans flux ni copie sur l'appareil (bilan : coches des jours passés)
   // cb(erreur, données) ; erreur : "out" (pas connecté), "denied" (refusé par la base), "net" (pas de réseau), "config", "path"
   function read(path, cb){
-    if(!/^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*$/.test(String(path))){ cb("path"); return; }
+    if(!PATH_OK.test(String(path))){ cb("path"); return; }
     var retried = false;
     function attempt(force){
       withToken(function(err, tok){
@@ -364,9 +375,10 @@
     attempt(false);
   }
   // Réglages (/config) et bilan (/bilan) : réservés aux parents par les droits de la base
-  function setConfig(group, id, v, base){
+  // then (facultatif) : écritures qui partent juste après celle-ci, et pas si elle est abandonnée (voir enqueue)
+  function setConfig(group, id, v, base, then){
     if(!signedIn()) return;
-    enqueue("config/" + group + "/" + id, v, base);
+    enqueue("config/" + group + "/" + id, v, base, then);
   }
   function setBilan(group, id, v, base){
     if(!signedIn()) return;
@@ -437,13 +449,27 @@
     inflight = {p: h.p, v: h.v, id: h.id, retried: false, seq: remoteSeq[h.p] || 0, gseq: seq, cas: !!h.cas, b: h.cas ? h.b : undefined, alts: h.alts};
     send(inflight);
   }
-  // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps)
+  // Coche envoyée (ou refusée) : on retire CETTE entrée de la file (si elle n'a pas été remplacée entre-temps).
+  // Appliquée, les écritures qui la suivent (then) entrent dans la file à sa place ; remplacée pendant son envoi, c'est
+  // l'écriture qui l'a remplacée qui les gardait (celles marquées de son id), elles en sortent pour partir tout de suite.
+  // Pas appliquée : les siennes sont abandonnées avec elle.
   function sent(op, applied){
-    var q = readQ(), i;
-    for(i = 0; i < q.length; i++){ if(q[i].id ? q[i].id === op.id : (q[i].p === op.p && q[i].v === op.v)){ q.splice(i, 1); break; } }
+    var q = readQ(), i, j, at = -1, after = [], keep, add = [];
+    for(i = 0; i < q.length; i++){ if(q[i].id ? q[i].id === op.id : (q[i].p === op.p && q[i].v === op.v)){ at = i; after = q[i].then || []; q.splice(i, 1); break; } }
     if(applied){
       // la base a maintenant la valeur que cet appareil vient d'écrire : c'est le départ des écritures suivantes au même endroit
-      for(i = 0; i < q.length; i++){ if(q[i].p === op.p && q[i].cas){ q[i].b = op.v == null ? null : op.v; delete q[i].alts; } }
+      for(i = 0; i < q.length; i++){
+        if(q[i].p !== op.p) continue;
+        if(q[i].cas){ q[i].b = op.v == null ? null : op.v; delete q[i].alts; }
+        if(at === -1 && q[i].then){
+          keep = [];
+          for(j = 0; j < q[i].then.length; j++){ if(q[i].then[j].o === op.id) after.push(q[i].then[j]); else keep.push(q[i].then[j]); }
+          if(keep.length) q[i].then = keep; else delete q[i].then;
+        }
+      }
+      for(i = 0; i < after.length; i++) add.push({p: after[i].p, v: after[i].v == null ? null : after[i].v, t: Date.now(), id: newId()});
+      // à sa place (en tête si elle avait été remplacée : elle était partie la première)
+      if(add.length) q.splice.apply(q, [at === -1 ? 0 : at, 0].concat(add));
     }
     writeQ(q);
     if(!applied) return;

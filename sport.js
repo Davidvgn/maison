@@ -271,13 +271,14 @@
     runList(document.getElementById("timerPlank"),list);
   };
 
-  // ---- Terminé : coche la tâche sport du jour et retourne à la liste ----
+  // ---- Terminé : coche le circuit de sport du jour et retourne à la liste ----
+  // (marqué par le moteur, chores-core.js : pas une autre tâche avec un lien que les parents auraient mise au moment Sport)
   document.getElementById("finish").onclick=function(){
     var left=0, i;
     for(i=0;i<ids.length;i++){ if(!get(ids[i])) left++; }
     if(left>0) return;
     var tomorrow=C.addDays(today,1), tasks=C.buildTasks(cfg,today,tomorrow);
-    tasks.forEach(function(t){ if(t.block==="sport" && t.href) C.setDone(kid,t,today,true); });
+    tasks.forEach(function(t){ if(t.circuit) C.setDone(kid,t,today,true); });
     location.href=back;
   };
   refresh();
