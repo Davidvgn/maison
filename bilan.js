@@ -23,7 +23,8 @@
              x:1 (pas de retenue), ok:{t, a, r, n, q, c} (réglé : quand, argent donné, retenue, non faites, obligatoires ;
              c:"prix" : réglé au prix par tâche, depuis le 03/12/2026 ; sans c, réglé au prorata, jamais comparé au calcul d'aujourd'hui)} ;
              décisions du mois (argent de poche au mois) : /bilan/<AAAA-MM>/<enfant> = JSON {x:1, ok:{t, a, r, n, q, c}}.
-             Le mois ne retire pas ce qui a déjà été donné à la semaine : la page le montre (« Déjà donné à la semaine »).
+             Le mois ne retire pas ce qui a déjà été donné à la semaine : la page le montre (« Déjà donné à la semaine ») ;
+             une semaine à cheval sur deux mois y compte pour chacun au prorata de ses jours (une seule fois en tout).
    JavaScript ancien (ES5).
    ================================================================ */
 (function(){
@@ -410,32 +411,55 @@
     weekDays().forEach(function(d){ var mk = monthKey(d); if(!seen[mk]){ seen[mk] = 1; out.push(monthStart(d)); } });
     return out;
   }
+  function monthNameOf(mk){ return C.MONTHS[+mk.slice(5, 7) - 1]; }   // « 2026-11 » : « novembre »
+  // Mois d'une tâche pas faite de la semaine affichée : celui de son jour ; « 1 fois ce week-end » : celui du dimanche
+  function missMonth(it){ return it.day === "WE" ? monthKey(addDays(ui.start, 6)) : String(it.day).slice(0, 7); }
+  // Semaine réglée à la semaine (son lundi « mon ») : ce qui a été donné, en centimes, et la part de chacun de ses mois au
+  // prorata de ses jours (le dernier mois prend le reste : les parts font juste le total). null : semaine pas réglée.
+  function paidParts(kid, mon){
+    var ok = decisionsAt(kid, weekKeyOf(mon)).ok, days = {}, order = [], parts = [], total, left, i, k;
+    if(!ok) return null;
+    for(i = 0; i < 7; i++){ k = monthKey(addDays(mon, i)); if(!days[k]){ days[k] = 0; order.push(k); } days[k]++; }
+    total = cents(+ok.a || 0); left = total;
+    order.forEach(function(mk, j){
+      var part = j === order.length - 1 ? left : Math.round(total * days[mk] / 7);
+      left -= part;
+      parts.push({mk: mk, days: days[mk], part: part});
+    });
+    return {total: total, parts: parts};
+  }
+  function partOf(pp, mk){ var i; for(i = 0; i < pp.parts.length; i++){ if(pp.parts[i].mk === mk) return pp.parts[i]; } return null; }
   // Semaine d'un enfant payé au mois : ce qu'elle retire de l'argent de chaque mois qu'elle touche (réglé dans l'onglet Mois).
   // Une tâche compte dans le mois de son jour, une tâche « 1 fois ce week-end » dans le mois du dimanche ; jamais plus que l'argent du mois.
-  function weekLineMonthly(m, missed, x){
+  // Un mois « Pas de retenue ce mois » ne retire rien, un mois déjà réglé est dit réglé : la ligne le dit.
+  function weekLineMonthly(kid, m, missed, x){
     if(m.price == null) return toSettings(el("div", "money-line none", "Argent de poche au mois (" + euros(m.amount) + ") · pas de prix par tâche oubliée, donc pas de retenue. "));
     if(!m.price) return el("div", "money-line none", "Argent de poche au mois (" + euros(m.amount) + ") · pas de retenue (0 € par tâche oubliée).");
     if(x) return el("div", "money-line ok", "Pas de retenue cette semaine : ses tâches pas faites ne sont pas retirées de l'argent du mois.");
     if(!missed.length) return el("div", "money-line ok", "Rien à retirer de l'argent du mois cette semaine.");
-    var per = {}, order = [], ml = el("div", "money-line");
+    var per = {}, order = [], ml = el("div", "money-line"), cutting = false;
     missed.forEach(function(it){
-      var mk = it.day === "WE" ? monthKey(addDays(ui.start, 6)) : String(it.day).slice(0, 7);
+      var mk = missMonth(it);
       if(!per[mk]){ per[mk] = 0; order.push(mk); }
       per[mk]++;
     });
     order.forEach(function(mk, i){
-      var n = per[mk], cut = cutOf(m, n);
+      var n = per[mk], cut = cutOf(m, n), md = decisionsAt(kid, mk), name = monthNameOf(mk), nt = plural(n, "tâche pas faite", "tâches pas faites");
       if(i) ml.appendChild(el("br"));
-      ml.appendChild(el("b", null, "À retirer de l'argent " + ofMonth(C.MONTHS[+mk.slice(5, 7) - 1]) + " : " + euros(cut / 100)));
-      ml.appendChild(document.createTextNode(" · " + plural(n, "tâche pas faite", "tâches pas faites") + " × " + euros(m.price) +
-        (cut < n * cents(m.price) ? ", au plus l'argent du mois" : "")));
+      if(md.ok){ ml.appendChild(document.createTextNode(cap(name) + " déjà réglé, le " + dayMonth(md.ok.t) + " (" + nt + " cette semaine).")); return; }
+      if(md.x){ ml.appendChild(document.createTextNode(cap(name) + " : pas de retenue ce mois (" + nt + " cette semaine).")); return; }
+      cutting = true;
+      ml.appendChild(el("b", null, "À retirer de l'argent " + ofMonth(name) + " : " + euros(cut / 100)));
+      ml.appendChild(document.createTextNode(" · " + nt + " × " + euros(m.price) + (cut < n * cents(m.price) ? ", au plus l'argent du mois" : "")));
     });
+    if(!cutting) ml.className = "money-line ok";
     return ml;
   }
   // Les mois que touche la semaine affichée : chacun se règle dans l'onglet Mois
   function monthLinks(kid){
     var row = el("div", "fl");
     weekMonths().forEach(function(m0){
+      if(m0 > thisMonth) return;   // mois pas commencé (semaine en cours qui finit le mois suivant) : rien à y voir ni à régler
       var over = finished(monthEnd(m0)), ok = decisionsAt(kid, monthKey(m0)).ok;
       var label = "🗓️ " + cap(monthName(m0)) + (over ? (ok ? " : réglé" : " : à régler") : " (en cours)");
       row.appendChild(btn(label, "sm" + (over && !ok ? "" : " ghost"), function(){ goMonth(m0); }));
@@ -463,10 +487,12 @@
       ml.appendChild(document.createTextNode("Argent de poche pas renseigné : la retenue ne se calcule pas. "));
       ml.appendChild(link("Le mettre dans ⚙️ Réglages", "reglages.html?back=bilan.html"));
     }
-    else if(monthly) ml = weekLineMonthly(m, r.missed, dec.x);
+    else if(monthly) ml = weekLineMonthly(kid, m, r.missed, dec.x);
     else ml = payLine(m, r.missed.length, r.missed.length, dec.x, r.req, false, r.cut);
     body.appendChild(ml);
-    if(m && m.price && r.req && (r.missed.length || dec.x)){
+    // payé au mois : « Pas de retenue cette semaine » ne changerait rien quand chaque mois de ses tâches pas faites est déjà sans retenue
+    var noEffect = monthly && !dec.x && r.missed.every(function(it){ return decisionsAt(kid, missMonth(it)).x; });
+    if(m && m.price && r.req && (r.missed.length || dec.x) && !noEffect){
       body.appendChild(btn(dec.x ? "Remettre la retenue" : "Pas de retenue cette semaine", "sm ghost", function(){
         var d = decisions(kid); d.x = !d.x; if(saveDecisions(kid, d)) render();
       }));
@@ -528,9 +554,15 @@
     if(m && r.req && finished(addDays(ui.start, 6)) && (!monthly || dec.ok)){
       if(dec.ok){
         body.appendChild(settledLine(dec.ok));
-        // payé au mois : le mois ne retire pas ce qui a été donné à la semaine (réglé avant le passage au mois, ou par une page d'avant le 03/12)
-        if(monthly) body.appendChild(el("div", "msg", "⚠️ Réglée à la semaine : le bilan du mois n'en tient pas compte. À déduire de ce que tu donnes pour " +
-          weekMonths().map(monthName).join(" et ") + "."));
+        // payé au mois : le mois ne retire pas ce qui a été donné à la semaine (réglé avant le passage au mois, ou par une page d'avant le 03/12) ;
+        // à cheval sur deux mois : la part de chacun, au prorata de ses jours (la même que dans l'onglet Mois)
+        if(monthly){
+          var pp = paidParts(kid, ui.start);
+          body.appendChild(el("div", "msg", "⚠️ Réglée à la semaine : le bilan du mois n'en tient pas compte. À déduire de ce que tu donnes " +
+            (pp.parts.length < 2 ? "pour " + monthNameOf(pp.parts[0].mk) : ": " + pp.parts.map(function(pt){
+              return euros(pt.part / 100) + " pour " + monthNameOf(pt.mk) + " (" + plural(pt.days, "jour", "jours") + " sur 7)";
+            }).join(", ")) + "."));
+        }
         // « c » : réglé au prix par tâche (depuis le 03/12/2026) ; un réglé d'avant (prorata) n'est pas comparé au calcul d'aujourd'hui
         else if(dec.ok.c && Math.round((+dec.ok.a || 0) * 100) !== r.give) body.appendChild(el("div", "sh-sub", "Le bilan a changé depuis : il donnerait maintenant " + euros(r.give / 100) + "."));
         var ukey = "unsettle:" + kid, uarmed = ui.confirm === ukey;
@@ -568,12 +600,20 @@
         var d = decisionsAt(kid, mk); d.x = !d.x; if(saveAt(kid, mk, d)) render();
       }));
     }
-    // Semaines de ce mois déjà réglées à la semaine (avant le passage au mois, ou par une page d'avant le 03/12) : le mois ne les retire pas
-    var paid = weeksOf(mo).filter(function(mon){ return !!decisionsAt(kid, weekKeyOf(mon)).ok; }), given = 0;
+    // Semaines de ce mois déjà réglées à la semaine (avant le passage au mois, ou par une page d'avant le 03/12) : le mois ne les retire pas.
+    // Une semaine à cheval sur deux mois compte pour chacun au prorata de ses jours : une seule fois en tout.
+    var paid = [], given = 0;
+    weeksOf(mo).forEach(function(mon){
+      var pp = paidParts(kid, mon), pt = pp && partOf(pp, mk);
+      if(pt){ paid.push({mon: mon, pp: pp, pt: pt}); given += pt.part; }
+    });
     if(paid.length){
-      paid.forEach(function(mon){ given += cents(+decisionsAt(kid, weekKeyOf(mon)).ok.a || 0); });
-      body.appendChild(el("div", "msg", "⚠️ Déjà donné à la semaine : " + euros(given / 100) + " (" + paid.map(function(mon){ return weekTextOf(mon).toLowerCase(); }).join(", ") +
-        "). L'argent du mois n'en tient pas compte : à déduire de ce que tu donnes."));
+      body.appendChild(el("div", "msg", "⚠️ Déjà donné à la semaine : " + euros(given / 100) + " (" + paid.map(function(w){
+        var s = weekTextOf(w.mon).toLowerCase();
+        if(w.pt.days < 7) return s + " : " + euros(w.pt.part / 100) + " pour " + (w.pt.days > 1 ? "ses " + w.pt.days + " jours" : "son jour") +
+          " en " + monthName(mo) + ", sur " + euros(w.pp.total / 100);
+        return paid.length > 1 ? s + " : " + euros(w.pt.part / 100) : s;
+      }).join(" ; ") + "). L'argent du mois n'en tient pas compte : à déduire de ce que tu donnes."));
     }
 
     // Semaine par semaine : le détail, et les décisions (pardonner, ne pas compter un jour, pas de retenue cette semaine)
@@ -592,7 +632,8 @@
       else if(counted) bits.push("tout fait");
       if(started && miss && dec.x) bits.push("pas de retenue");
       if(skip) bits.push(plural(skip, "jour non compté", "jours non comptés"));
-      if(dec.ok) bits.push("réglée à la semaine : " + euros(+dec.ok.a || 0));
+      var pp = paidParts(kid, mon), pt = pp && partOf(pp, mk);
+      if(pp) bits.push("réglée à la semaine : " + euros(pp.total / 100) + (pt && pt.days < 7 ? ", dont " + euros(pt.part / 100) + " pour " + monthName(mo) : ""));
       var row = el("div", "row" + (started && miss && !dec.x ? " miss" : "")), nm = el("div", "nm", weekTextOf(mon));
       nm.appendChild(el("small", null, bits.join(" · ")));
       row.appendChild(nm);
