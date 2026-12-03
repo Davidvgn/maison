@@ -1,7 +1,7 @@
 /* ================================================================
    Code parent sur un appareil partagé avec les enfants (la tablette de la cuisine,
    connectée en compte « famille »). Sur un tel appareil, les pages des parents
-   (réglages, bilan de la semaine, tâche ponctuelle) s'ouvrent derrière un code
+   (réglages, bilan, tâche ponctuelle) s'ouvrent derrière un code
    à 4 chiffres. Les téléphones des parents, non marqués, ne demandent rien.
    - L'appareil est marqué « partagé » et le code choisi depuis la page des réglages
      (encadré « 📱 Cet appareil »). Le code reste sur l'appareil, sous forme

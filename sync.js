@@ -19,7 +19,7 @@
              tâche donnée par les parents pour un jour précis (voir ponctuel.js, chores-core.js)
    Réglages: /config/<groupe>/<id> = texte : réglages des parents, lisibles par tous les comptes
              (sport et tâches de chaque enfant, journées sans écran : voir reglages.js, chores-core.js)
-   Bilan   : /bilan/<groupe>/<id> = texte : argent de poche et bilans de la semaine, parents seulement
+   Bilan   : /bilan/<groupe>/<id> = texte : argent de poche et bilans de la semaine ou du mois, parents seulement
              (voir bilan.js)
    Droits  : /members/<uid> = "jeremy" | "liam" | "nina" | "famille"
              (écrit à la main dans la console Firebase, jamais par l'appli)
@@ -960,6 +960,7 @@
       if(s[0] === "config" && s[2] === "taches") return "les tâches de " + name(s[1]);
       if(s[0] === "config" && s[2] === "cachees") return "les tâches masquées de " + name(s[1]);
       if(s[0] === "bilan" && s[1] === "argent") return "l'argent de poche de " + name(s[2]);
+      if(s[0] === "bilan" && /^\d\d\d\d-\d\d$/.test(s[1])) return "le bilan de " + name(s[2]) + " (" + ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"][+s[1].slice(5) - 1] + ")";
       if(s[0] === "bilan") return "le bilan de " + name(s[2]) + " (semaine " + String(s[1]).split("W")[1] + ")";
       return "un réglage";
     },

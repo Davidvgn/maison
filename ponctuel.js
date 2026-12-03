@@ -467,16 +467,16 @@
     more.appendChild(link("⚙️ Réglages › ⭐ Tâches ponctuelles à venir", "reglages.html?back=ponctuel.html"));
     box.appendChild(more);
   }
-  // Les jours passés depuis plus de 15 jours sont effacés (la page les ignore déjà).
+  // Les jours passés depuis plus de 62 jours sont effacés : le bilan du mois d'avant les compte jusqu'à la fin du mois suivant.
   // Jamais sur la tablette partagée (la page s'ouvre sous le verrou : un enfant qui avance la date ne doit rien effacer),
-  // seulement d'après la base, et jamais à moins de 15 jours du jour le plus récent (appareil dont la date est en avance).
+  // seulement d'après la base, et jamais à moins de 62 jours du jour le plus récent (appareil dont la date est en avance).
   function prune(){
     if(pruned || marked || !S.fresh("extra")) return;
     // « aujourd'hui » vu par les serveurs de Google (jeton de connexion), pas par l'appareil, dont la date peut être en avance
     var real = S.serverTime ? S.serverTime() : 0;
     if(!real) return;
     pruned = true;
-    var ref = new Date(Math.min(Date.now(), real)), limit = C.ymd(addDaysTo(ref, -15));
+    var ref = new Date(Math.min(Date.now(), real)), limit = C.ymd(addDaysTo(ref, -62));
     S.groups("extra").forEach(function(d){ if(/^\d\d\d\d-\d\d-\d\d$/.test(d) && d < limit) S.clearExtra(d); });
   }
 

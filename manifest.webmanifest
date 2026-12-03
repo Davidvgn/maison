@@ -19,7 +19,7 @@
      "icons": [{"src": "icone-192.png", "sizes": "192x192", "type": "image/png"}]},
     {"name": "Courses : préparer la liste", "short_name": "Préparer", "url": "courses.html?mode=preparer",
      "icons": [{"src": "icone-192.png", "sizes": "192x192", "type": "image/png"}]},
-    {"name": "Bilan de la semaine", "short_name": "Bilan", "url": "bilan.html",
+    {"name": "Bilan (parents)", "short_name": "Bilan", "url": "bilan.html",
      "icons": [{"src": "icone-192.png", "sizes": "192x192", "type": "image/png"}]}
   ]
 }

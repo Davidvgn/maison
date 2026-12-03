@@ -8,13 +8,13 @@
    - ⭐ Les tâches ponctuelles à venir : les modifier, les rendre récurrentes, les retirer.
    - 🏋️ Le sport de chaque enfant : tours, répétitions ou temps de chaque exercice, pauses,
      planches, jumping jacks, matériel, jours où il est obligatoire (le chrono de sport.js suit).
-   - Journée sans écran, argent de poche (bilan de la semaine), code parent de l'appareil.
+   - Journée sans écran, argent de poche (bilan), code parent de l'appareil.
    Données (voir sync.js, chores-core.js, database.rules.json) :
      /config/<enfant>/sport | taches = JSON (format décrit dans chores-core.js) ; /config/<enfant>/cachees (page d'avant) : lu, plus écrit
      /extra/<jour>/<enfant>_<id> = "1|libellé" (tâches ponctuelles, comme ponctuel.js)
      /config/ponctuel/<id> = "1|libellé" (tâches gardées pour les redonner, comme ponctuel.js)
      /config/ecran/<AAAAMMJJ><enfant> = "motif"
-     /bilan/argent/<enfant> = "10|semaine" ou "40|mois"
+     /bilan/argent/<enfant> = "10|semaine|0.1" ou "40|mois|0.2" (montant, période, prix d'une tâche oubliée ; sans prix, pas de retenue)
    Une tâche retirée garde une date de fin : elle compte encore dans le bilan des jours d'avant ; remise ou changée de moment,
    elle reçoit une nouvelle entrée et l'ancienne garde ses jours. Un formulaire enregistre seulement si la tâche n'a pas changé
    sur l'autre appareil depuis son ouverture ; un enregistrement met tout dans la file d'envoi d'un coup : les tâches ponctuelles
@@ -1180,16 +1180,17 @@
 
 
   // =============== 💰 Argent de poche ===============
+  // "21.5|mois|0.2" : montant, période, prix d'une tâche oubliée (absent : pas de retenue)
   function moneyOf(kid){
-    var v = S.getGroup("bilan", "argent")[kid], m = /^(\d+(?:\.\d{1,2})?)\|(semaine|mois)$/.exec(String(v || ""));
-    return m ? {amount: m[1].replace(".", ","), per: m[2]} : {amount: "", per: "semaine"};
+    var v = S.getGroup("bilan", "argent")[kid], m = /^(\d+(?:\.\d{1,2})?)\|(semaine|mois)(?:\|(\d+(?:\.\d{1,2})?))?$/.exec(String(v || ""));
+    return m ? {amount: m[1].replace(".", ","), per: m[2], price: m[3] ? m[3].replace(".", ",") : ""} : {amount: "", per: "semaine", price: ""};
   }
   function moneyRaw(){ var g = S.getGroup("bilan", "argent"); return KIDS.map(function(k){ return g[k] || ""; }).join("#"); }
   function renderMoney(){
     var box = $("money");
     box.innerHTML = "";
     box.appendChild(el("h2", null, "💰 Argent de poche"));
-    box.appendChild(el("div", "sh-sub", "Sert au bilan de la semaine : chaque tâche obligatoire non faite retire sa part, soit l'argent de poche de la semaine divisé par le nombre de tâches obligatoires de la semaine."));
+    box.appendChild(el("div", "sh-sub", "Sert au bilan : chaque tâche obligatoire pas faite retire le prix choisi pour l'enfant (vide : pas de retenue), jamais plus que l'argent de la période. Argent de poche par mois : le bilan se règle une fois par mois ; par semaine, chaque semaine."));
     // le formulaire part de la base (pas de la copie de l'appareil, peut-être ancienne)
     if(!S.fresh("bilan")){ loading(box, "l'argent de poche", "bilan"); return; }
     // pas encore touché : il suit la base (l'autre parent a pu changer un montant)
@@ -1216,29 +1217,49 @@
       sel.onchange = function(){ m.per = sel.value; ui.moneyDirty = true; };
       line.appendChild(sel);
       box.appendChild(line);
+      // prix d'une tâche oubliée, sous le montant
+      var line2 = el("div", "money");
+      line2.appendChild(el("b", null, ""));
+      var pin = el("input"); pin.type = "text"; pin.maxLength = 6; pin.className = "amount price";
+      pin.setAttribute("inputmode", "decimal"); pin.setAttribute("autocomplete", "off");
+      pin.value = m.price;
+      pin.oninput = function(){ m.price = pin.value; ui.moneyDirty = true; };
+      line2.appendChild(pin);
+      line2.appendChild(el("span", null, "€ par tâche oubliée"));
+      box.appendChild(line2);
     });
     box.appendChild(btn("Enregistrer l'argent de poche", "ok", saveMoney));
   }
   function saveMoney(){
     if(!ui.money || !needFresh("bilan")) return;
-    var bad = [], cur = S.getGroup("bilan", "argent"), out = {}, changed = 0, moved = [];
-    // Le montant et la période vont ensemble : pour un enfant changé ici, on écrit ce qui est affiché, et seulement si
-    // personne n'a changé cet enfant depuis l'ouverture du formulaire (sinon on ne devine pas : on le dit).
+    var bad = [], badPrice = [], noAmount = [], cur = S.getGroup("bilan", "argent"), out = {}, changed = 0, moved = [];
+    // Le montant, la période et le prix d'une tâche oubliée vont ensemble : pour un enfant changé ici, on écrit ce qui est
+    // affiché, et seulement si personne n'a changé cet enfant depuis l'ouverture du formulaire (sinon on ne devine pas : on le dit).
+    var num = function(v){ return String(v == null ? "" : v).replace(/\s+/g, "").replace(/€$/, "").replace(",", "."); };
     KIDS.forEach(function(k){
       var m = ui.money[k], s = ui.moneyStart[k];
-      if(m.amount === s.amount && m.per === s.per){ out[k] = undefined; return; }
+      if(m.amount === s.amount && m.per === s.per && m.price === s.price){ out[k] = undefined; return; }
       if((has(cur, k) ? cur[k] : null) !== ui.moneyBase[k]){ moved.push(kidName(k)); return; }
-      var a = String(m.amount == null ? "" : m.amount).replace(/\s+/g, "").replace(/€$/, "").replace(",", ".");
-      if(a === "" || /^0+([.]0*)?$/.test(a)){ out[k] = null; return; }
+      var a = num(m.amount), p = num(m.price);
+      // montant vide ou 0 : plus d'argent de poche ; un prix tapé sans montant ne s'enregistre pas (on le dit)
+      if(a === "" || /^0+([.]0*)?$/.test(a)){
+        if(p !== "" && m.price !== s.price){ noAmount.push(kidName(k)); return; }
+        out[k] = null; return;
+      }
       var n = Math.round(parseFloat(a) * 100) / 100;
       if(!/^\d+([.]\d*)?$/.test(a) || isNaN(n) || n > 500){ bad.push(kidName(k)); return; }
-      out[k] = String(n) + "|" + (m.per === "mois" ? "mois" : "semaine");
+      // prix vide : pas de retenue ; 0 : pas de retenue non plus, mais choisi ; au centime près (0,005 est refusé, pas arrondi)
+      var pn = p === "" ? null : parseFloat(p);
+      if(p !== "" && (!/^\d+([.]\d{0,2})?$/.test(p) || isNaN(pn) || pn > 500)){ badPrice.push(kidName(k)); return; }
+      out[k] = String(n) + "|" + (m.per === "mois" ? "mois" : "semaine") + (pn == null ? "" : "|" + String(pn));
     });
     if(moved.length){
       flash("L'argent de poche de " + moved.join(", ") + " vient d'être changé sur un autre appareil : rien n'a été enregistré. Vérifie les montants et refais-le.");
       ui.money = null; render(); return;
     }
     if(bad.length){ flash("Montant à revoir pour " + bad.join(", ") + " (un nombre entre 0 et 500, ex. 7,50) : rien n'a été enregistré."); return; }
+    if(badPrice.length){ flash("Prix par tâche oubliée à revoir pour " + badPrice.join(", ") + " (vide, ou un nombre entre 0 et 500 au centime près, ex. 0,20) : rien n'a été enregistré."); return; }
+    if(noAmount.length){ flash("Mets d'abord l'argent de poche de " + noAmount.join(", ") + " : le prix par tâche oubliée ne compte qu'avec un montant. Rien n'a été enregistré."); return; }
     KIDS.forEach(function(k){
       if(out[k] === undefined) return;
       if(out[k] === null){ if(has(cur, k)){ S.setBilan("argent", k, null, ui.moneyBase[k]); changed++; } }
